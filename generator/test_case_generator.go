@@ -78,10 +78,6 @@ const (
 
 // you can't have a const map in golang
 var testTypeToTestConfig = map[string][]testConfig{
-	"aks": {
-		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks", testMode: "otlp"},
-		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks", testMode: "containerinsights"},
-	},
 	"gke": {
 		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
 	},
@@ -693,6 +689,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 	},
 	"eks_deployment": {
 		{testDir: "./test/metric_value_benchmark"},
+	},
+	"aks": {
+		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks"},
+		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks"},
 	},
 }
 
