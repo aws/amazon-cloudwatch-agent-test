@@ -173,6 +173,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 			targets: map[string]map[string]struct{}{"os": {"al2": {}}},
 		},
 		{
+			testDir: "./test/https_proxy",
+			targets: map[string]map[string]struct{}{"os": {"al2": {}, "al2023": {}}},
+		},
+		{
 			testDir: "./test/ssl_cert",
 			targets: map[string]map[string]struct{}{"os": {"al2": {}}},
 		},
