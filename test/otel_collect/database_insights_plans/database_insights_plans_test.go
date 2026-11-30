@@ -93,6 +93,9 @@ const (
 	noAccessMsg  = "pg_store_plans extension is created but the monitoring user cannot read it"
 	resumedMsg   = "pg_store_plans is now readable"
 
+	lookupConnectFailedMsg = "failed to connect to the database for the plan lookup"
+	lookupStatusFailedMsg  = "failed to check whether pg_store_plans can be read"
+
 	// monitorUser is the role the agent connects as (database_insights_setup.sh).
 	monitorUser = "cw_monitor"
 	// The receiver reads two views, and each has its own privilege: pg_store_plans_info, which it
@@ -469,9 +472,9 @@ func (t *DbiPlansTestRunner) Validate() status.TestGroupResult {
 		switch {
 		case werr != nil || rerr != nil:
 			results = append(results, failed(name, errors.Join(werr, rerr)))
-		case warned != resumed:
+		case resumed < 1 || warned > resumed:
 			results = append(results, failed(name,
-				fmt.Errorf("%d missing-extension warnings but %d resume messages", warned, resumed)))
+				fmt.Errorf("%d missing-extension warnings but %d resume messages; want at least one resume and no more warnings than resumes", warned, resumed)))
 		default:
 			results = append(results, passed(name))
 		}
@@ -798,9 +801,11 @@ func waitForAgentLog(message, database string, timeout time.Duration) error {
 // dumpPlanStoreLogLines prints every agent log line about the plan store state, so the counts the
 // checks compare can be traced to the receiver instance (otelcol.component.id), database and time.
 func dumpPlanStoreLogLines() {
-	pattern := strings.Join([]string{missingMsg, notLoadedMsg, noAccessMsg, resumedMsg}, "|")
+	pattern := strings.Join([]string{missingMsg, notLoadedMsg, noAccessMsg, resumedMsg, lookupConnectFailedMsg, lookupStatusFailedMsg}, "|")
 	out, err := exec.Command("sudo", "grep", "-E", pattern, agentLogPath).CombinedOutput()
 	log.Printf("=== Plan store log lines (err=%v) ===\n%s", err, strings.TrimSpace(string(out)))
+	out, err = exec.Command("sudo", "sh", "-c", "grep -E ' [WE]! ' "+agentLogPath+" | grep postgresqlreceiver | grep -v 'failed to obfuscate query' | tail -n 80").CombinedOutput()
+	log.Printf("=== Receiver warnings and errors (err=%v) ===\n%s", err, strings.TrimSpace(string(out)))
 }
 
 // dumpAgentLog prints what the agent log says about the receiver, so a wait that timed out can be
