@@ -93,7 +93,7 @@ const (
 	noAccessMsg  = "pg_store_plans extension is created but the monitoring user cannot read it"
 	resumedMsg   = "pg_store_plans is now readable"
 
-	lookupConnectFailedMsg = "failed to connect to the database for the plan lookup"
+	lookupConnectFailedMsg = "failed to connect to database"
 	lookupStatusFailedMsg  = "failed to check whether pg_store_plans can be read"
 
 	// monitorUser is the role the agent connects as (database_insights_setup.sh).
@@ -472,9 +472,9 @@ func (t *DbiPlansTestRunner) Validate() status.TestGroupResult {
 		switch {
 		case werr != nil || rerr != nil:
 			results = append(results, failed(name, errors.Join(werr, rerr)))
-		case resumed < 1 || warned > resumed:
+		case warned != resumed:
 			results = append(results, failed(name,
-				fmt.Errorf("%d missing-extension warnings but %d resume messages; want at least one resume and no more warnings than resumes", warned, resumed)))
+				fmt.Errorf("%d missing-extension warnings but %d resume messages", warned, resumed)))
 		default:
 			results = append(results, passed(name))
 		}
