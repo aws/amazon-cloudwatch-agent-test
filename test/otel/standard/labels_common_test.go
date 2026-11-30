@@ -406,7 +406,13 @@ func TestMetricNamePreservation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// TestServiceLabels — service.instance.id for Prometheus-scraped metrics.
+// TestServiceLabels — service.name and service.instance.id for Prometheus-scraped
+// metrics. The chart's service identity processor (chart 8.0.1 and later) sets
+// service.instance.id to <namespace>.<pod>.<container> on container series, keeps
+// the scrape target on series that name no pod (node-exporter), and sets none on
+// pod series without a container (container_network_*). The apiserver pipeline
+// does not run the processor, so its series keep the target too. service.name is
+// the workload or the job name, so every series has one.
 // ---------------------------------------------------------------------------
 
 func TestServiceLabels(t *testing.T) {
@@ -416,9 +422,17 @@ func TestServiceLabels(t *testing.T) {
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
-				svcID, ok := r.Labels.Resource["service.instance.id"]
-				require.True(t, ok, "%s missing @resource.service.instance.id", metricName)
-				require.True(t, svcID != "", "%s has empty @resource.service.instance.id", metricName)
+				res := r.Labels.Resource
+				require.NotEmpty(t, res["service.name"], "%s missing @resource.service.name", metricName)
+				got, has := res["service.instance.id"]
+				want, ok := otelmetrics.ServiceInstanceID(res, true)
+				if !ok {
+					require.False(t, has, "%s series of pod %s without a container has @resource.service.instance.id %q",
+						metricName, res["k8s.pod.name"], got)
+					continue
+				}
+				require.Equal(t, want, got, "%s @resource.service.instance.id (node %s, pod %s)",
+					metricName, res["k8s.node.name"], res["k8s.pod.name"])
 			}
 		})
 	}

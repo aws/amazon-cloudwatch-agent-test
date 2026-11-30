@@ -271,9 +271,12 @@ func TestEFAUncorrelatedNoContainerName(t *testing.T) {
 	}
 }
 
-// TestEFANoServiceInstanceId validates that EFA metrics do NOT have
-// service.instance.id (EFA uses awsefareceiver, not Prometheus scrape).
-func TestEFANoServiceInstanceId(t *testing.T) {
+// TestEFAServiceInstanceId validates that EFA metrics have no scrape target as
+// service.instance.id (EFA uses awsefareceiver, not Prometheus scrape). The chart's
+// service identity processor (chart 8.0.1 and later) sets it to
+// <namespace>.<pod>.<container> on series of a device a pod holds, and to nothing
+// on the other series.
+func TestEFAServiceInstanceId(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range efaMetricNamesList {
 		metricName := metricName
@@ -283,10 +286,16 @@ func TestEFANoServiceInstanceId(t *testing.T) {
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available (no EFA nodes?)", metricName)
 			for _, r := range results {
-				_, has := r.Labels.Resource["service.instance.id"]
-				require.False(t, has,
-					"%s EFA metric should not have service.instance.id but got: %s (node: %s)",
-					metricName, r.Labels.Resource["service.instance.id"], r.Labels.Resource["k8s.node.name"])
+				got, has := r.Labels.Resource["service.instance.id"]
+				want, ok := otelmetrics.ServiceInstanceID(r.Labels.Resource, false)
+				if !ok {
+					require.False(t, has,
+						"%s EFA series without a pod should not have service.instance.id but got: %s (node: %s)",
+						metricName, got, r.Labels.Resource["k8s.node.name"])
+					continue
+				}
+				require.Equal(t, want, got, "%s EFA service.instance.id (node: %s)",
+					metricName, r.Labels.Resource["k8s.node.name"])
 			}
 		})
 	}
