@@ -806,6 +806,8 @@ func dumpPlanStoreLogLines() {
 	log.Printf("=== Plan store log lines (err=%v) ===\n%s", err, strings.TrimSpace(string(out)))
 	out, err = exec.Command("sudo", "sh", "-c", "grep -E ' [WE]! ' "+agentLogPath+" | grep postgresqlreceiver | grep -v 'failed to obfuscate query' | tail -n 80").CombinedOutput()
 	log.Printf("=== Receiver warnings and errors (err=%v) ===\n%s", err, strings.TrimSpace(string(out)))
+	out, err = exec.Command("sudo", "sh", "-c", "grep -F 'top query plan lookups' "+agentLogPath+" | tail -n 240").CombinedOutput()
+	log.Printf("=== Top query plan lookup counts (err=%v) ===\n%s", err, strings.TrimSpace(string(out)))
 }
 
 // dumpAgentLog prints what the agent log says about the receiver, so a wait that timed out can be
