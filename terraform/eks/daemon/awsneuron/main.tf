@@ -49,8 +49,12 @@ resource "aws_eks_node_group" "this" {
 
   ami_type       = "AL2023_x86_64_STANDARD"
   capacity_type  = "ON_DEMAND"
-  disk_size      = 20
   instance_types = ["t3.medium"]
+
+  launch_template {
+    id      = module.node_launch_template.id
+    version = module.node_launch_template.version
+  }
 
   depends_on = [
     aws_iam_role_policy_attachment.node_AmazonEC2ContainerRegistryReadOnly,
@@ -828,4 +832,9 @@ resource "null_resource" "validator" {
       go test -timeout 30m ${var.test_dir} -eksClusterName=${aws_eks_cluster.this.name} -computeType=EKS -v -eksDeploymentStrategy=DAEMON
     EOT
   }
+}
+
+module "node_launch_template" {
+  source      = "../../node_launch_template"
+  name_prefix = "cwagent-eks-integ-node-"
 }
