@@ -178,7 +178,7 @@ locals {
   # not free-form: the Go tests find each pool's nodes by the name (kubernetes.azure.com/agentpool),
   # so they must match test/azure/aks/gpu and test/azure/aks/gpudriver.
   #
-  # "managed" is AKS's --enable-managed-gpu flag (a preview feature):
+  # "managed" is AKS's --enable-managed-gpu flag:
   #   managed = true   AKS installs the NVIDIA driver, the device plugin and a host DCGM service
   #                    (metrics on :19400). The chart scrapes that host service (job "dcgm-host").
   #   managed = false  AKS installs only the driver. The device plugin and the chart's own
@@ -348,17 +348,18 @@ resource "local_sensitive_file" "kubeconfig" {
 }
 
 #####################################################################
-# GPU node pools (gpu, gpudriver). Managed GPU is an AKS preview with no
-# azurerm support, so the pools are added with the aks-preview CLI, one
-# after the other (AKS rejects concurrent operations on a cluster).
+# GPU node pools (gpu, gpudriver). The azurerm provider cannot create managed
+# GPU node pools, so the pools are added with the az CLI, one after the
+# other (AKS rejects concurrent operations on a cluster).
 # Deleting the cluster removes them, so there is no separate destroy step.
 #
 # Requirements on the machine running terraform:
-#   - the Azure CLI (az), logged in, or with ARM_CLIENT_ID, ARM_CLIENT_SECRET and ARM_TENANT_ID
-#     in the environment (the command then logs in with that service principal)
-#   - quota for the GPU VM size in the region; for managed GPU, the subscription feature
-#     ManagedGPUExperiencePreview must also be registered
-# The aks-preview extension is installed or upgraded by the command itself.
+#   - the Azure CLI (az) 2.85.0 or later, logged in, or with ARM_CLIENT_ID, ARM_CLIENT_SECRET
+#     and ARM_TENANT_ID in the environment (the command then logs in with that service principal)
+#   - quota for the GPU VM size in the region
+# Managed GPU is part of the core CLI, so no aks-preview extension is used: the command points
+# AZURE_EXTENSION_DIR at an empty temporary directory, so extensions installed on a shared runner
+# are not loaded and the run shows that the core CLI is enough.
 #####################################################################
 resource "null_resource" "gpu_node_pool" {
   count = local.has_gpu ? 1 : 0
@@ -368,17 +369,19 @@ resource "null_resource" "gpu_node_pool" {
   provisioner "local-exec" {
     command     = <<-EOT
       set -euo pipefail
+      # A temporary directory, removed when the command exits, holds the extension directory (left
+      # empty, so only the core CLI is used) and, below, the login.
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      export AZURE_EXTENSION_DIR="$work/extensions"
       # The azurerm provider reads the ARM_* variables itself, but the az CLI does not: on a CI
       # runner nobody has run "az login". When a service principal is in the environment, log in
-      # with it. A temporary config directory keeps the login off the (shared) runner and is
-      # removed when the command exits.
+      # with it. A temporary config directory keeps the login off the (shared) runner.
       if [ -n "$${ARM_CLIENT_ID:-}" ]; then
-        export AZURE_CONFIG_DIR="$(mktemp -d)"
-        trap 'rm -rf "$AZURE_CONFIG_DIR"' EXIT
+        export AZURE_CONFIG_DIR="$work/config"
         az login --service-principal --username "$ARM_CLIENT_ID" --password "$ARM_CLIENT_SECRET" \
           --tenant "$ARM_TENANT_ID" --only-show-errors --output none
       fi
-      az extension add --name aks-preview --upgrade --yes --only-show-errors
       # One az call per pool in local.gpu_pools, rendered by the template loop below. The
       # $${ARM_SUBSCRIPTION_ID:+...} part is bash, not Terraform: it adds --subscription only when
       # that variable is set.

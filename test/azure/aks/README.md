@@ -13,10 +13,10 @@ Each suite runs against its own AKS cluster created by one Terraform stack, `ter
 | `./test/azure/aks/standard` | Port of `test/otel/standard` (184 tests): kube-state-metrics, kubelet, cadvisor, node-exporter, control plane, dedup, resolution, common labels, host validation | 1 node | `wip` |
 | `./test/azure/aks/filters` | Port of `test/otel/filters`: the chart's `otelFilters` | 2 nodes | default |
 | `./test/azure/aks/attr_limit` | Port of `test/otel/attr_limit`: attribute-limit processor with many node and pod labels | 3 nodes | default |
-| `./test/azure/aks/gpu` | OTel Container Insights plus DCGM on an AKS-managed GPU pool | CPU pool + T4 pool | default |
-| `./test/azure/aks/gpudriver` | DCGM from the chart's exporter on driver-install GPU pools (idle and burn pools, gpu-burn workload) | CPU pool + 2 T4 pools | default |
+| `./test/azure/aks/gpu` | OTel Container Insights plus DCGM on an AKS-managed GPU pool | CPU pool + T4 pool | `wip` |
+| `./test/azure/aks/gpudriver` | DCGM from the chart's exporter on driver-install GPU pools (idle and burn pools, gpu-burn workload) | CPU pool + 2 T4 pools | `wip` |
 
-Every row gates CI except standard, which is `wip` (a failing `wip` job only warns) until the agent stops intermittently dropping its Azure resource-detection attributes.
+Every row gates CI except `standard`, `gpu` and `gpudriver`, which are `wip` (a failing `wip` job only warns). `standard` stays `wip` until the agent stops intermittently dropping its Azure resource-detection attributes. The GPU suites stay `wip` until T4 quota is confirmed in the CI subscription and the chart supports the AKS DCGM exporter (aws-observability/helm-charts#387) in a release.
 
 ## Differences from EKS
 
