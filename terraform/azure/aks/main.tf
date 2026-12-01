@@ -716,23 +716,37 @@ resource "kubernetes_deployment_v1" "gpu_burn" {
 }
 
 # Waits for gpu-burn (and, for gpudriver, the chart's dcgm-exporter pods), then for GPU metrics to reach
-# CloudWatch, as terraform/eks/daemon/otel-gpu does. Does not fail the apply: a missing workload or
-# exporter is reported by the tests after the diagnostics.
+# CloudWatch, as terraform/eks/daemon/otel-gpu does.
+# Fails fast: when the burn workload or the exporter is not ready within its limit, it prints the pod state
+# and fails the apply at once, so a broken GPU setup shows a clear error instead of running into the job's
+# 60-minute limit with no test report. The limits (burn 10 min, exporter pods appear 3 min, Ready 5 min) are
+# well above a healthy run, so the worst case is 18 minutes of waiting. The apply stops here, so the
+# diagnostics resource and the tests do not run; the state is printed in this step instead.
 # The final "sleep 360" is a fixed wait, not a check: it gives the agent time to scrape, process and
-# publish a few intervals of GPU metrics, so the tests query CloudWatch after the data exists.
+# publish a few intervals of GPU metrics, so the tests query CloudWatch after the data exists. It only
+# runs when everything above is ready.
 resource "null_resource" "gpu_workload_ready" {
   count = local.has_gpu ? 1 : 0
   provisioner "local-exec" {
     command = <<-EOT
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=900s \
-        || echo "multi-gpu-burn not ready; continuing to diagnostics and tests"
+      gpu_setup_failed() {
+        echo "GPU setup failed: $1"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get pods -A -o wide || true
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe deployment/multi-gpu-burn || true
+        ${local.kubectl} describe pod -l app.kubernetes.io/name=dcgm-exporter || true
+        exit 1
+      }
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=600s \
+        || gpu_setup_failed "multi-gpu-burn is not ready after 10 minutes"
       %{~if local.is_gpu_driver~}
-      for i in $(seq 1 30); do
-        ${local.kubectl} get pod -l app.kubernetes.io/name=dcgm-exporter -o name | grep -q . && break
-        sleep 20
+      found=""
+      for i in $(seq 1 18); do
+        if ${local.kubectl} get pod -l app.kubernetes.io/name=dcgm-exporter -o name | grep -q .; then found=yes; break; fi
+        sleep 10
       done
-      ${local.kubectl} wait pod -l app.kubernetes.io/name=dcgm-exporter --for=condition=Ready --timeout=600s \
-        || echo "dcgm-exporter pods not ready; continuing to diagnostics and tests"
+      [ -n "$found" ] || gpu_setup_failed "no dcgm-exporter pod was created within 3 minutes"
+      ${local.kubectl} wait pod -l app.kubernetes.io/name=dcgm-exporter --for=condition=Ready --timeout=300s \
+        || gpu_setup_failed "dcgm-exporter pods are not Ready after 5 minutes"
       %{~endif~}
       sleep 360
     EOT
