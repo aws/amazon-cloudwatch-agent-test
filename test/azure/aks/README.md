@@ -54,7 +54,7 @@ terraform destroy   # same -var flags
 
 ## Known follow-ups
 
-- `helm_chart_repo` defaults to a fork carrying aws-observability/helm-charts #387 (DCGM on AKS). Switch it back once #387 is merged.
+- `helm_chart_repo` defaults to `https://github.com/aws-observability/helm-charts.git`. The GPU suites need aws-observability/helm-charts #387 (DCGM on AKS); until it is released they only pass against a chart that carries it, for example `-var helm_chart_repo=<fork url> -var helm_chart_branch=<branch>`.
 - `dcgmExporter.image.tag` is pinned to `4.6.1-4.8.4-distroless`. Remove it when the chart default works on AKS.
 - Not ported from EKS: multi-GPU, `gpu_dra`, `gpu_filters`, `performance`.
 - Standard is `wip`: in about 1 run in 4 the node agent sends metrics without `cloud.region`, `cloud.account.id`, `cloud.resource_id`, `host.id`, `host.name` and `azure.*` (the Azure detector's output), so the cloud and host checks fail. The AKS resource detection config uses `detectors: [env, aks, azure]` with `timeout: 2s` and `ignore_detector_errors: true`, which would hide a slow metadata call. Not reproduced; fix belongs in the agent.
