@@ -178,7 +178,8 @@ locals {
   # not free-form: the Go tests find each pool's nodes by the name (kubernetes.azure.com/agentpool),
   # so they must match test/azure/aks/gpu and test/azure/aks/gpudriver.
   #
-  # "managed" is AKS's --enable-managed-gpu flag:
+  # "managed" is AKS's --enable-managed-gpu flag. In the core CLI it takes no value: a managed pool passes
+  # the flag, and a pool without it gets only the driver (--gpu-driver defaults to Install):
   #   managed = true   AKS installs the NVIDIA driver, the device plugin and a host DCGM service
   #                    (metrics on :19400). The chart scrapes that host service (job "dcgm-host").
   #   managed = false  AKS installs only the driver. The device plugin and the chart's own
@@ -394,8 +395,7 @@ resource "null_resource" "gpu_node_pool" {
         --node-vm-size '${pool.size}' \
         --vnet-subnet-id '${data.azurerm_subnet.selected.id}' \
         --node-taints '${local.gpu_taint}' \
-        --labels ${pool.labels} \
-        --enable-managed-gpu=${pool.managed} \
+        --labels ${pool.labels} ${pool.managed ? "--enable-managed-gpu" : ""} \
         --only-show-errors --output none
       %{~endfor~}
     EOT
