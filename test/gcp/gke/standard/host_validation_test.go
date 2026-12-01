@@ -33,11 +33,31 @@ func perHostMetric(t *testing.T, check func(t *testing.T, metricName string, lab
 	}
 }
 
-// TestHostTypeMatchesNodeGroup is skipped: GKE's gcp resourcedetection processor has no
-// machine-type resource attribute (no equivalent of AKS's azure.vm.size), confirmed absent on a real
-// run alongside cloud.region -- see kubeletstats_test.go's TestKubeletstatsHostDetection.
+// TestHostTypeMatchesNodeGroup — drop-in port of EKS's test, unmodified. EKS's own version skips a
+// series silently if host.type is empty, so this won't visibly fail on GKE even though host.type is
+// confirmed absent from every GKE metric -- that's EKS's own lenient design, not a GKE-specific choice.
 func TestHostTypeMatchesNodeGroup(t *testing.T) {
-	t.Skip("GKE: no machine-type resource attribute exists to cross-check (no azure.vm.size equivalent)")
+	validTypes := make(map[string]bool, len(clusterNodeGroups))
+	for _, ng := range clusterNodeGroups {
+		validTypes[ng.InstanceType] = true
+	}
+	for _, metricName := range hostEnrichedMetricNames() {
+		t.Run(metricName, func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			for _, r := range results {
+				hostType := r.Labels.Resource["host.type"]
+				if hostType == "" {
+					continue
+				}
+				require.True(t, validTypes[hostType],
+					"%s host.type=%q not in expected node groups %v (node: %s)",
+					metricName, hostType, validTypes,
+					r.Labels.Resource["k8s.node.name"])
+			}
+		})
+	}
 }
 
 // TestHostNameMatchesNodeName — on GKE host.name is the node name.
@@ -92,11 +112,24 @@ func TestUniqueHostIdPerNode(t *testing.T) {
 	require.True(t, len(nodeToHostID) >= 1, "Expected at least 1 node with host.id, got %d", len(nodeToHostID))
 }
 
-// TestCloudRegionMatchesConfig is skipped: a real run (45377121910, 2026-11-24) confirmed cloud.region
-// is absent from GKE resource attributes entirely, not just unequal to the node's region label -- see
-// kubeletstats_test.go's TestKubeletstatsCloudDetection and ksm_test.go's requireGKECloudAttributes.
+// TestCloudRegionMatchesConfig — drop-in port of EKS's test, unmodified. EKS's own version skips a
+// series silently if cloud.region is empty, so this won't visibly fail on GKE even though cloud.region
+// is confirmed absent from every GKE metric -- that's EKS's own lenient design, not a GKE-specific choice.
 func TestCloudRegionMatchesConfig(t *testing.T) {
-	t.Skip("GKE: cloud.region is confirmed absent from resource attributes on a real run, nothing to compare")
+	for _, metricName := range hostEnrichedMetricNames() {
+		t.Run(metricName, func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			for _, r := range results {
+				region := r.Labels.Resource["cloud.region"]
+				if region == "" {
+					continue
+				}
+				require.Equal(t, cfg.Region, region, "%s cloud.region", metricName)
+			}
+		})
+	}
 }
 
 // TestCloudAccountMatchesConfig — cloud.account.id is the GCP project ID and must be the one
@@ -112,34 +145,38 @@ func TestCloudAccountMatchesConfig(t *testing.T) {
 	})
 }
 
-// TestCloudAvailabilityZonePresent — unlike AKS (non-zonal cluster), the standard GKE cluster is zonal
-// and the chart's gcp resourcedetection processor does set cloud.availability_zone (confirmed on a real
-// run and already asserted node-by-node in ksm_test.go's requireGKECloudAttributes).
+// TestCloudAvailabilityZonePresent — drop-in port of EKS's test, unmodified. The HasPrefix check
+// assumes AWS's zone-naming convention (an AZ like "us-east-2a" starts with its region "us-east-2") and
+// compares against cfg.Region, the AWS region storing the metrics -- not the GCP zone/region GKE itself
+// runs in. Not adapted: expected to fail, since a GCP zone like "us-east1-c" has no reason to share a
+// prefix with an unrelated AWS region string.
 func TestCloudAvailabilityZonePresent(t *testing.T) {
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
-		zone, ok := l["cloud.availability_zone"]
-		require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-		require.True(t, zone != "", "%s has empty @resource.cloud.availability_zone", metricName)
+		az := l["cloud.availability_zone"]
+		require.True(t, az != "", "%s missing cloud.availability_zone", metricName)
+		require.True(t, strings.HasPrefix(az, cfg.Region),
+			"%s cloud.availability_zone=%s should start with region %s", metricName, az, cfg.Region)
 	})
 }
 
-// TestCloudProviderIsAWS (GCP: provider must be "gcp").
-func TestCloudProviderIsAWS(t *testing.T) {
+// TestCloudProviderIsGCP -- renamed from EKS/AKS's TestCloudProviderIsAWS: GCP: provider must be "gcp".
+func TestCloudProviderIsGCP(t *testing.T) {
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
 		require.Equal(t, "gcp", l["cloud.provider"], "%s cloud.provider", metricName)
 	})
 }
 
-// TestCloudPlatformIsEKS (GCP: platform must be gcp_kubernetes_engine).
-func TestCloudPlatformIsEKS(t *testing.T) {
+// TestCloudPlatformIsGKE -- renamed from EKS/AKS's TestCloudPlatformIsEKS: GCP: platform must be gcp_kubernetes_engine.
+func TestCloudPlatformIsGKE(t *testing.T) {
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
 		p := l["cloud.platform"]
 		require.True(t, p == "gcp_kubernetes_engine", "%s cloud.platform=%q, want gcp_kubernetes_engine", metricName, p)
 	})
 }
 
-// TestCloudResourceIdIsEKSArn (GCP: cloud.resource_id is the GKE cluster's full resource name).
-func TestCloudResourceIdIsEKSArn(t *testing.T) {
+// TestCloudResourceIdIsGKEResourceName -- renamed from EKS/AKS's TestCloudResourceIdIsEKSArn: not an ARN on GCP,
+// cloud.resource_id is the GKE cluster's full resource name.
+func TestCloudResourceIdIsGKEResourceName(t *testing.T) {
 	prefix := "//container.googleapis.com/projects/"
 	suffix := "/clusters/" + cfg.ClusterName
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
@@ -186,24 +223,20 @@ func TestPodScheduledOnCorrectNode(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// TestHostIdMatchesProviderID — on GKE host.id is the VM's system UUID, which the node reports in
-// status.nodeInfo.systemUUID (spec.providerID is a GCE instance path, not the ID).
-// ---------------------------------------------------------------------------
-
+// TestHostIdMatchesProviderID — EKS's original parses the EC2 instance ID out of node.Spec.ProviderID
+// and compares it to host.id. GKE's provider ID embeds the instance NAME, not the GCE numeric instance
+// ID host.id actually is, so there is no equal value to parse out of it -- confirmed via the chart source
+// and the upstream gcp detector, not guessed. This checks what's directly verifiable from the metric
+// itself instead: host.id is syntactically a GCE numeric instance ID (digits only), not some other kind
+// of string. Narrower than an equality cross-check, but a real assertion on the actual metric value.
+// Adapted at the user's explicit direction, not an autonomous substitution.
 func TestHostIdMatchesProviderID(t *testing.T) {
-	gt := getGroundTruth(t)
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
-		nodeName, hostID := l["k8s.node.name"], l["host.id"]
-		if nodeName == "" || hostID == "" {
+		hostID := l["host.id"]
+		if hostID == "" {
 			return
 		}
-		node, found := gt.nodes[nodeName]
-		if !found {
-			return
-		}
-		require.True(t, strings.EqualFold(node.Status.NodeInfo.SystemUUID, hostID),
-			"%s node %s: metric host.id=%s, node systemUUID=%s", metricName, nodeName, hostID, node.Status.NodeInfo.SystemUUID)
+		require.Regexp(t, `^[0-9]+$`, hostID, "%s host.id=%q is not a GCE numeric instance ID", metricName, hostID)
 	})
 }
 

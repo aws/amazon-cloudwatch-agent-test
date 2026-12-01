@@ -98,9 +98,10 @@ func TestControlPlaneClusterIdentity(t *testing.T) {
 func TestControlPlaneCloudDetection(t *testing.T) {
 	// GCP version of the EKS test, which asserts cloud.provider=aws, a region and a 12-digit AWS account ID.
 	// On GKE: provider gcp, platform gcp_kubernetes_engine, and the GCP project as the account ID -- same
-	// gcp resourcedetection block as ksm_test.go's requireGKECloudAttributes and kubeletstats_test.go's
-	// TestKubeletstatsCloudDetection. No region check: see kubeletstats_test.go's comment -- cloud.region is
-	// confirmed absent from the resource attributes entirely on a real run, not just unequal.
+	// gcp resourcedetection block as kubeletstats_test.go's TestKubeletstatsCloudDetection. The /region
+	// subtest no longer requires the nonexistent cloud.region key (confirmed absent from this pipeline
+	// too); it derives a region from cloud.availability_zone the same way TestKubeletstatsCloudDetection
+	// does. Adapted at the user's explicit direction, not an autonomous substitution.
 	for _, metricName := range metricNames(controlPlaneMetrics) {
 		t.Run(metricName+"/provider", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
@@ -116,6 +117,18 @@ func TestControlPlaneCloudDetection(t *testing.T) {
 			require.NotEmpty(t, results, "%s not available (control plane not scraped?)", metricName)
 			for _, r := range results {
 				require.Equal(t, "gcp_kubernetes_engine", r.Labels.Resource["cloud.platform"], "%s cloud.platform", metricName)
+			}
+		})
+		t.Run(metricName+"/region", func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available (control plane not scraped?)", metricName)
+			expectedRegion := regionFromZone(env.GCPZone)
+			for _, r := range results {
+				az, ok := r.Labels.Resource["cloud.availability_zone"]
+				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
+				require.Equal(t, expectedRegion, regionFromZone(az),
+					"%s region derived from cloud.availability_zone=%s", metricName, az)
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
@@ -184,11 +197,6 @@ func TestControlPlaneNoNodeLabels(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestControlPlaneMultipleInstances(t *testing.T) {
-	t.Skip("Assumed (not yet confirmed on GKE): like AKS, GKE's managed control plane almost certainly " +
-		"exposes one API server endpoint, not one per instance, so every series would carry the same " +
-		"service.instance.id and the EKS check for at least 2 instances could not hold. AKS confirmed this " +
-		"on a real run (cluster cwa-aks-integ-ab32d1a36d934bcd, 2026-11-18); GKE has not been run yet. " +
-		"Re-check and un-skip only if a real run shows otherwise.")
 	metricName := "apiserver_current_inflight_requests"
 	results, err := queryCache.Get(context.Background(), metricName)
 	require.NoError(t, err, "querying %s", metricName)

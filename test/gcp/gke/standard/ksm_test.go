@@ -115,25 +115,6 @@ func parseAZFromProviderID(providerID string) (string, error) {
 	return az, nil
 }
 
-// requireGKECloudAttributes asserts the gcp cloud attributes the pipeline sets on KSM metrics. The EKS
-// suite checks EC2 host.* attributes here instead; those are not present on GKE KSM metrics (the gcp
-// resourcedetection block in the cluster-scraper config disables host.id/host.name for this pipeline).
-//
-// cloud.region is deliberately not asserted here: a raw CloudWatch label dump of kube_node_info from a real
-// run (2026-11-24) confirmed cloud.region is absent from the resource attributes entirely, on both this
-// pipeline and the node-agent one -- not a wrong value, nothing is there to assert against. Only zone-level
-// data reaches CloudWatch today (cloud.availability_zone, and separately, surviving the chart's otherwise
-// unconditional k8s.node.label.topology.kubernetes.io/* strip because it's not in that list by this exact
-// name, k8s.node.label.topology.gke.io/zone).
-func requireGKECloudAttributes(t *testing.T, metricName string, res map[string]string) {
-	t.Helper()
-	require.Equal(t, "gcp", res["cloud.provider"], "%s cloud.provider", metricName)
-	require.Equal(t, "gcp_kubernetes_engine", res["cloud.platform"], "%s cloud.platform", metricName)
-	require.Equal(t, env.GCPZone, res["cloud.availability_zone"], "%s cloud.availability_zone", metricName)
-	require.Equal(t, env.GCPProject, res["cloud.account.id"], "%s cloud.account.id", metricName)
-	require.NotEmpty(t, res["cloud.resource_id"], "%s cloud.resource_id", metricName)
-}
-
 // =============================================================================
 // COMMON TESTS (ALL BUCKETS)
 // =============================================================================
@@ -266,12 +247,13 @@ func TestKSM_NodeBucket_HasNodeName(t *testing.T) {
 	}
 }
 
-// TestKSM_NodeBucket_HasCloudAttributes replaces the EKS test of the same bucket that asserts host.id, host.name, host.type and
-// host.image.id. On GKE the cluster scraper's KSM metrics carry the gcp cloud attributes but no host.*
-// attributes (the gcp resourcedetection block disables host.id/host.name for this pipeline), so this
-// asserts the attributes GKE does set.
-func TestKSM_NodeBucket_HasCloudAttributes(t *testing.T) {
+// TestKSM_NodeBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail: the
+// chart's gcp resourcedetection block disables host.id/host.name for this pipeline (confirmed against
+// chart source), and host.type/host.image.id don't exist on GCP at all -- not dropped, so the failure
+// is reportable.
+func TestKSM_NodeBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmNodeBucket {
 		metricName := metricName
 		t.Run(metricName, func(t *testing.T) {
@@ -280,15 +262,19 @@ func TestKSM_NodeBucket_HasCloudAttributes(t *testing.T) {
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not found", metricName)
 			for _, r := range results {
-				requireGKECloudAttributes(t, metricName, r.Labels.Resource)
+				r := r
+				for _, attr := range hostAttrs {
+					attr := attr
+					val, ok := r.Labels.Resource[attr]
+					require.True(t, ok, "%s missing %s", metricName, attr)
+					require.True(t, val != "", "%s has empty %s", metricName, attr)
+				}
 			}
 		})
 	}
 }
 
 func TestKSM_NodeBucket_HostImageIDStartsWithAMI(t *testing.T) {
-	t.Skip("GCE/GKE has no AMI concept, and the gcp resourcedetection block doesn't expose a disk-image " +
-		"attribute at all for this pipeline (host.id/host.name are disabled outright); see the GKE standard-suite plan")
 	t.Parallel()
 	for _, metricName := range ksmNodeBucket {
 		metricName := metricName
@@ -454,11 +440,12 @@ func TestKSM_PodBucket_HasNodeName(t *testing.T) {
 	}
 }
 
-// TestKSM_PodBucket_HasCloudAttributes replaces the EKS test of the same bucket that asserts host.id, host.name, host.type and
-// host.image.id. On GKE the cluster scraper's KSM metrics carry the gcp cloud attributes but no host.*
-// attributes, so this asserts the attributes GKE does set.
-func TestKSM_PodBucket_HasCloudAttributes(t *testing.T) {
+// TestKSM_PodBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail: no
+// result here is expected to carry host.id at all (confirmed against chart source for this pipeline),
+// so the final hasHost requirement should fail -- not dropped, so the failure is reportable.
+func TestKSM_PodBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmPodBucket {
 		metricName := metricName
 		t.Run(metricName, func(t *testing.T) {
@@ -466,9 +453,19 @@ func TestKSM_PodBucket_HasCloudAttributes(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not found", metricName)
+			hasHost := false
 			for _, r := range results {
-				requireGKECloudAttributes(t, metricName, r.Labels.Resource)
+				r := r
+				if _, ok := r.Labels.Resource["host.id"]; ok {
+					hasHost = true
+					for _, attr := range hostAttrs {
+						attr := attr
+						val := r.Labels.Resource[attr]
+						require.True(t, val != "", "%s has empty %s", metricName, attr)
+					}
+				}
 			}
+			require.True(t, hasHost, "%s should have host.* on at least some results", metricName)
 		})
 	}
 }
@@ -817,11 +814,12 @@ func TestKSM_ContainerBucket_HasPodIdentity(t *testing.T) {
 	}
 }
 
-// TestKSM_ContainerBucket_HasCloudAttributes replaces the EKS test of the same bucket that asserts host.id, host.name, host.type and
-// host.image.id. On GKE the cluster scraper's KSM metrics carry the gcp cloud attributes but no host.*
-// attributes, so this asserts the attributes GKE does set.
-func TestKSM_ContainerBucket_HasCloudAttributes(t *testing.T) {
+// TestKSM_ContainerBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail:
+// no result here is expected to carry host.id at all (confirmed against chart source for this
+// pipeline), so the final hasHost requirement should fail -- not dropped, so the failure is reportable.
+func TestKSM_ContainerBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmContainerBucket {
 		metricName := metricName
 		t.Run(metricName, func(t *testing.T) {
@@ -829,9 +827,19 @@ func TestKSM_ContainerBucket_HasCloudAttributes(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not found", metricName)
+			hasHost := false
 			for _, r := range results {
-				requireGKECloudAttributes(t, metricName, r.Labels.Resource)
+				r := r
+				if _, ok := r.Labels.Resource["host.id"]; ok {
+					hasHost = true
+					for _, attr := range hostAttrs {
+						attr := attr
+						val := r.Labels.Resource[attr]
+						require.True(t, val != "", "%s has empty %s", metricName, attr)
+					}
+				}
 			}
+			require.True(t, hasHost, "%s should have host.* attributes", metricName)
 		})
 	}
 }
@@ -1579,9 +1587,6 @@ func TestKSM_ClusterBucket_NoNodeLabels(t *testing.T) {
 // =============================================================================
 
 func TestKSM_LeaseExistence(t *testing.T) {
-	t.Skip("Assumed off on GKE too, unconfirmed: the nodemetadataenricher extension that writes these Leases " +
-		"is declared unconditionally in the chart, but AKS's run (44077516781) showed it does not actually " +
-		"write Leases there; GKE has not been run yet to confirm either way. Re-check and un-skip on the first real run.")
 	t.Parallel()
 	gt := getGroundTruth(t)
 

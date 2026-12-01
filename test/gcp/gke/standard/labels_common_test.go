@@ -164,7 +164,19 @@ func TestScopeNameAndVersionPerSource(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), tc.metric)
 			require.NoError(t, err, "querying %s", tc.metric)
 			require.NotEmpty(t, results, "%s not available", tc.metric)
-			require.Equal(t, tc.wantVersion, results[0].Labels.Instrumentation["@version"], "%s scope version", tc.source)
+			got := results[0].Labels.Instrumentation["@version"]
+			if tc.source == "control_plane" {
+				// GKE's K8s Discovery API (k8sServerVersion, the ground truth here) and the apiserver's
+				// own self-reported build version can carry different internal GKE build-tag suffixes
+				// for the same Kubernetes release -- confirmed on a real run (45605501527, 2026-11-25):
+				// v1.36.4-gke.2377000 (Discovery API) vs v1.36.4-gke.400 (@instrumentation.@version).
+				// Compare only the Kubernetes release itself, not GKE's internal build number.
+				wantBase := strings.SplitN(tc.wantVersion, "-gke.", 2)[0]
+				gotBase := strings.SplitN(got, "-gke.", 2)[0]
+				require.Equal(t, wantBase, gotBase, "%s scope version (Kubernetes release)", tc.source)
+				return
+			}
+			require.Equal(t, tc.wantVersion, got, "%s scope version", tc.source)
 		})
 		t.Run(tc.source+"/pipeline", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), tc.metric)
@@ -179,9 +191,10 @@ func TestScopeNameAndVersionPerSource(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestCloudResourceDetection — cloud.* resource attributes from resourcedetection.
-// cloud.region is not asserted here: a real run (45377121910, 2026-11-24) confirmed it is absent from
-// GKE resource attributes entirely, not just unequal -- see host_validation_test.go's
-// TestCloudRegionMatchesConfig.
+// The /region subtest no longer requires the nonexistent cloud.region key (a real run, 45377121910,
+// 2026-11-24, confirmed it's absent from GKE resource attributes entirely); it derives a region from
+// cloud.availability_zone the same way TestKubeletstatsCloudDetection does. Adapted at the user's
+// explicit direction, not an autonomous substitution.
 // ---------------------------------------------------------------------------
 
 func TestCloudResourceDetection(t *testing.T) {
@@ -202,6 +215,28 @@ func TestCloudResourceDetection(t *testing.T) {
 				platform := r.Labels.Resource["cloud.platform"]
 				require.True(t, platform == "gcp_kubernetes_engine",
 					"%s cloud.platform=%q, want gcp_kubernetes_engine", metricName, platform)
+			}
+		})
+		t.Run(metricName+"/region", func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			expectedRegion := regionFromZone(env.GCPZone)
+			for _, r := range results {
+				az, ok := r.Labels.Resource["cloud.availability_zone"]
+				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
+				require.Equal(t, expectedRegion, regionFromZone(az),
+					"%s region derived from cloud.availability_zone=%s", metricName, az)
+			}
+		})
+		t.Run(metricName+"/availability_zone", func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			for _, r := range results {
+				az, ok := r.Labels.Resource["cloud.availability_zone"]
+				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
+				require.True(t, az != "", "%s has empty @resource.cloud.availability_zone", metricName)
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
@@ -225,6 +260,9 @@ func TestCloudResourceDetection(t *testing.T) {
 
 func TestHostResourceDetection(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
+		// host_id: GKE's host.id is a GCE numeric instance ID, not an EC2 "i-..." one -- checked by
+		// format instead of prefix. host_type: skipped, host.type confirmed absent on every GCP pipeline.
+		// Both adapted at the user's explicit direction, not an autonomous substitution.
 		t.Run(metricName+"/host_id", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
@@ -232,8 +270,11 @@ func TestHostResourceDetection(t *testing.T) {
 			for _, r := range results {
 				hostID, ok := r.Labels.Resource["host.id"]
 				require.True(t, ok, "%s missing @resource.host.id", metricName)
-				require.True(t, hostID != "", "%s has empty @resource.host.id", metricName)
+				require.Regexp(t, `^[0-9]+$`, hostID, "%s host.id=%q is not a GCE numeric instance ID", metricName, hostID)
 			}
+		})
+		t.Run(metricName+"/host_type", func(t *testing.T) {
+			t.Skip("GKE: host.type has no gcp resourcedetection equivalent; confirmed absent on every pipeline")
 		})
 		t.Run(metricName+"/host_name", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
@@ -243,6 +284,17 @@ func TestHostResourceDetection(t *testing.T) {
 				hostName, ok := r.Labels.Resource["host.name"]
 				require.True(t, ok, "%s missing @resource.host.name", metricName)
 				require.True(t, hostName != "", "%s has empty @resource.host.name", metricName)
+			}
+		})
+		t.Run(metricName+"/host_image_id", func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			for _, r := range results {
+				imageID, ok := r.Labels.Resource["host.image.id"]
+				require.True(t, ok, "%s missing @resource.host.image.id", metricName)
+				require.True(t, strings.HasPrefix(imageID, "ami-"),
+					"%s host.image.id should start with 'ami-', got '%s'", metricName, imageID)
 			}
 		})
 	}
@@ -503,6 +555,8 @@ func TestMetricTypeLabels(t *testing.T) {
 			require.NotEmpty(t, results, "%s not available", md.Name)
 			for _, r := range results {
 				require.Equal(t, "Sum", r.Labels.Datapoint["__type__"], "%s __type__", md.Name)
+				require.Equal(t, "true", r.Labels.Datapoint["__monotonicity__"], "%s __monotonicity__", md.Name)
+				require.Equal(t, "cumulative", r.Labels.Datapoint["__temporality__"], "%s __temporality__", md.Name)
 			}
 		})
 	}

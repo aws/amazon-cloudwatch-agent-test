@@ -7,6 +7,16 @@ package standard
 
 import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 
+// clusterNodeGroups is the same-named variable from EKS (test/otel/standard/metrics_test.go),
+// used by TestHostTypeMatchesNodeGroup. The standard GKE cluster's single node pool uses
+// terraform/gcp/gke/variables.tf's gke_node_machine_type default.
+var clusterNodeGroups = []struct {
+	InstanceType string
+	Description  string
+}{
+	{"e2-standard-4", "standard"},
+}
+
 // --- Metric definitions: the same 36 metrics as EKS test/otel/standard ---
 
 var nodeExporterMetrics = []otelmetrics.MetricDefinition{
