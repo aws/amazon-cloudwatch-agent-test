@@ -1,0 +1,17 @@
+{
+  "agent": {
+    "run_as_user": "root",
+    "debug": true
+  },
+  "logs": {
+    "metrics_collected": {
+      "emf": {}
+    },
+    "force_flush_interval": 5
+  },
+  "traces": {
+    "traces_collected": {
+      "xray": {}
+    }
+  }
+}
