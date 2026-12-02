@@ -1333,12 +1333,14 @@ resource "null_resource" "integration_test" {
       # pod state. The cluster is destroyed right after, so this is the only record of it.
       if [ $rc -ne 0 ]; then
         echo "=== go test failed (exit $rc): agent diagnostics ==="
-        ${local.kubectl} get pods -o wide || true
-        for pod in $(${local.kubectl} get pods -o name | grep cloudwatch-agent); do
+        # KUBECONFIG is absolute; the relative kubeconfig path in local.kubectl does not resolve from here.
+        k="kubectl --kubeconfig=$KUBECONFIG -n ${local.namespace}"
+        $k get pods -o wide || true
+        for pod in $($k get pods -o name | grep cloudwatch-agent); do
           echo "--- $pod: resource detection, Azure metadata and errors ---"
-          ${local.kubectl} logs "$pod" --tail=-1 | grep -iE 'resourcedetection|detector|azure|aks|imds|metadata|cloud\.platform|error|warn' | tail -n 80 || true
+          $k logs "$pod" --tail=-1 | grep -iE 'resourcedetection|detector|azure|aks|imds|metadata|cloud\.platform|error|warn' | tail -n 80 || true
           echo "--- $pod: KUBERNETES_SERVICE_HOST ---"
-          ${local.kubectl} exec "$pod" -- printenv KUBERNETES_SERVICE_HOST || true
+          $k exec "$pod" -- printenv KUBERNETES_SERVICE_HOST || true
         done
       fi
       exit $rc
