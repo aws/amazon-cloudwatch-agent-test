@@ -243,9 +243,12 @@ resource "helm_release" "karpenter" {
     { name = "controller.resources.requests.memory", value = "256Mi" },
   ]
 
+  # The controller needs its IAM policy until its nodes are gone, so keep the
+  # policy until this release (and everything that depends on it) is destroyed.
   depends_on = [
     aws_eks_addon.pod_identity_agent,
     aws_eks_pod_identity_association.karpenter_controller,
+    aws_iam_role_policy.karpenter_controller,
     null_resource.kubectl,
   ]
 }
@@ -316,13 +319,20 @@ resource "null_resource" "karpenter_nodepool" {
     EOT
   }
   # Karpenter launches its nodes outside Terraform, so destroying the cluster
-  # leaves them running. Delete the NodePool while Karpenter is still installed
-  # and wait for its nodes to terminate before the controller and cluster go.
+  # leaves them running. Delete the NodePool and EC2NodeClass while Karpenter
+  # and its IAM policy still exist, and wait for its nodes to terminate before
+  # the controller and cluster go.
   provisioner "local-exec" {
     when    = destroy
     command = <<-EOT
       kubectl delete nodepool default --ignore-not-found --timeout=300s || true
-      kubectl wait --for=delete nodeclaim --all --timeout=300s || true
+      kubectl wait --for=delete nodeclaim --all --timeout=300s || {
+        echo "Karpenter NodeClaims still present after 300s; their instances may be left running:"
+        kubectl get nodeclaim -o wide || true
+      }
+      # The EC2NodeClass finalizer removes the instance profile and launch
+      # templates Karpenter created for this class.
+      kubectl delete ec2nodeclass default --ignore-not-found --timeout=120s || true
     EOT
   }
 }
