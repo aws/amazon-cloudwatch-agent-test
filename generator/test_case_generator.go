@@ -399,6 +399,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 		// Port of the EKS test/otel/standard checks (kube-state-metrics first). wip until it has two
 		// clean runs in a row.
 		{testDir: "./test/gcp/gke/standard", terraformDir: "terraform/gcp/gke", wip: true},
+		// Ports of EKS's test/otel/filters and test/otel/attr_limit. wip until each has two clean runs
+		// in a row, same bar as the standard suite above.
+		{testDir: "./test/gcp/gke/filters", terraformDir: "terraform/gcp/gke", wip: true},
+		{testDir: "./test/gcp/gke/attr_limit", terraformDir: "terraform/gcp/gke", wip: true},
 	},
 	"eks_addon": {
 		{

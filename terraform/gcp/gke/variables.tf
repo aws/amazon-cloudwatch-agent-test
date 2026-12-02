@@ -13,8 +13,10 @@ variable "test_dir" {
   type    = string
   default = "./test/gcp/gke"
   validation {
-    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard"], var.test_dir)
-    error_message = "test_dir must be \"./test/gcp/gke\" or \"./test/gcp/gke/standard\"."
+    condition = contains([
+      "./test/gcp/gke", "./test/gcp/gke/standard", "./test/gcp/gke/filters", "./test/gcp/gke/attr_limit",
+    ], var.test_dir)
+    error_message = "test_dir must be \"./test/gcp/gke\", \"./test/gcp/gke/standard\", \"./test/gcp/gke/filters\" or \"./test/gcp/gke/attr_limit\"."
   }
 }
 
