@@ -150,16 +150,23 @@ func TestCloudAccountMatchesConfig(t *testing.T) {
 	})
 }
 
-// TestCloudAvailabilityZonePresent -- cloud.availability_zone is enabled in the chart's gcp
-// resourcedetection block and confirmed present on every host-enriched metric. Checks the AZ value
-// directly against the configured GCP zone, env.GCPZone (the test's own -gcpZone flag) -- not cfg.Region
-// (the AWS region storing CloudWatch metrics), which EKS's original compares a region prefix against;
-// this test is about the AZ, so it compares the AZ, not a region derived from it.
-func TestCloudAvailabilityZonePresent(t *testing.T) {
+// TestCloudRegionPresent -- ported from EKS/AKS's TestCloudAvailabilityZonePresent. This cluster is
+// regional (google_container_cluster.cwagent's own comment in terraform/gcp/gke/main.tf), and the gcp
+// resourcedetection provider is confirmed, from the agent's own log ("detected resource information",
+// internal/resourcedetection.go:209, run 46917238956, 2026-12-02), to set a real cloud.region on this
+// pipeline for a regional cluster -- but NOT cloud.availability_zone, which that same log confirms is
+// absent here on a regional cluster. This is the reverse of a zonal cluster, where this pipeline has
+// cloud.availability_zone but not cloud.region (see TestCloudRegionMatchesConfig's own comment, which
+// predates this cluster becoming regional and is the case for GKE's other, still-zonal suites). Ported
+// to check cloud.region instead of availability_zone so the suite still has one hard presence+value
+// check on whichever of the two attributes this cluster topology actually provides, rather than losing
+// that coverage entirely. Adapted at the user's explicit direction, not an autonomous substitution.
+func TestCloudRegionPresent(t *testing.T) {
+	expectedRegion := regionFromZone(env.GCPZone)
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
-		az := l["cloud.availability_zone"]
-		require.True(t, az != "", "%s missing cloud.availability_zone", metricName)
-		require.Equal(t, env.GCPZone, az, "%s cloud.availability_zone", metricName)
+		region := l["cloud.region"]
+		require.True(t, region != "", "%s missing cloud.region", metricName)
+		require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 	})
 }
 

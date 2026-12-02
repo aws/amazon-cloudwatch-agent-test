@@ -18,8 +18,10 @@ const scopeKubeletstats = "github.com/open-telemetry/opentelemetry-collector-con
 var kubeletstatsMetricNamesList = metricNames(kubeletstatsMetrics)
 
 // regionFromZone derives a GCP region from a zone name (e.g. "us-east1-c" -> "us-east1"), using GCP's
-// <region>-<letter> zone-naming convention. Used in place of cloud.region, which is confirmed absent from
-// GKE's resource attributes entirely -- cloud.availability_zone is present and derivable instead.
+// <region>-<letter> zone-naming convention. Used to compute the expected region from env.GCPZone (the
+// test's own -gcpZone flag) to compare against cloud.region or cloud.availability_zone as read back from
+// a metric -- which one of those two is actually present differs by cluster type and pipeline (see
+// TestCloudRegionPresent in host_validation_test.go for the confirmed split).
 func regionFromZone(zone string) string {
 	idx := strings.LastIndex(zone, "-")
 	if idx == -1 {
@@ -164,22 +166,23 @@ func TestKubeletstatsCloudDetection(t *testing.T) {
 				require.Equal(t, "gcp_kubernetes_engine", r.Labels.Resource["cloud.platform"], "%s cloud.platform", metricName)
 			}
 		})
-		// cloud.region itself is confirmed absent from GKE's resource attributes entirely (not just
-		// unequal; a real run showed this pipeline's gcp resourcedetection never sets it). Rather than
-		// require the nonexistent key, this derives a region from cloud.availability_zone (confirmed
-		// present on this pipeline) and checks it matches the region derived the same way from the
-		// configured zone -- a real check against available data, not a requirement on a key that
-		// doesn't exist. Adapted at the user's explicit direction, not an autonomous substitution.
+		// This cluster is regional (google_container_cluster.cwagent's own comment in
+		// terraform/gcp/gke/main.tf), and the gcp resourcedetection provider is confirmed, from the
+		// agent's own log ("detected resource information", internal/resourcedetection.go:209, run
+		// 46917238956, 2026-12-02), to set a real cloud.region on this pipeline for a regional cluster --
+		// so this reads it directly, rather than deriving it from cloud.availability_zone (which the same
+		// log confirms this pipeline does NOT set on a regional cluster -- see TestCloudRegionPresent in
+		// host_validation_test.go for the zonal-cluster case, where it's the reverse). Adapted at the
+		// user's explicit direction, not an autonomous substitution.
 		t.Run(metricName+"/region", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			expectedRegion := regionFromZone(env.GCPZone)
 			for _, r := range results {
-				az, ok := r.Labels.Resource["cloud.availability_zone"]
-				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-				require.Equal(t, expectedRegion, regionFromZone(az),
-					"%s region derived from cloud.availability_zone=%s", metricName, az)
+				region, ok := r.Labels.Resource["cloud.region"]
+				require.True(t, ok, "%s missing @resource.cloud.region", metricName)
+				require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
