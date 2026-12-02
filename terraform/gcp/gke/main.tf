@@ -23,7 +23,11 @@ resource "google_container_cluster" "cwagent" {
   # cluster's control plane is replicated across the region's zones, but this doesn't change
   # TestControlPlaneSingleInstance's result: confirmed on run 46917238956 that GKE's apiserver still
   # reports a single service.instance.id regardless. node_locations pins actual node placement to the
-  # single zone var.gcp_zone regardless, so this doesn't change node count.
+  # single zone var.gcp_zone regardless, so this doesn't change node count. filters and the base otlp
+  # suite stay zonal, not because of any incompatibility with a regional cluster -- confirmed neither
+  # has any test touching cloud.region or cloud.availability_zone at all -- but because nothing in
+  # either needs it yet. That condition is left open rather than made unconditional specifically so
+  # either suite can add itself here if a future test needs the regional behavior.
   location            = (local.is_standard || local.is_attr_limit) ? local.gcp_region : var.gcp_zone
   node_locations      = (local.is_standard || local.is_attr_limit) ? [var.gcp_zone] : null
   min_master_version  = var.kubernetes_version
