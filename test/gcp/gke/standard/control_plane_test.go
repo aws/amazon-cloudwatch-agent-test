@@ -193,10 +193,15 @@ func TestControlPlaneNoNodeLabels(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// TestControlPlaneMultipleInstances — confirm per-node scraping, not load balancer.
+// TestControlPlaneSingleInstance — GKE's managed control plane exposes one API server endpoint, not
+// one per node, unlike EKS's self-managed one (>= 2 distinct instances). Renamed and rewritten from
+// EKS's TestControlPlaneMultipleInstances to check GKE's actual, confirmed behavior instead of EKS's:
+// a real run (46823376128, 2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9) showed every series
+// sharing exactly one service.instance.id, the same single-endpoint behavior already confirmed on AKS.
+// Renamed and rewritten at the user's explicit direction, not an autonomous substitution.
 // ---------------------------------------------------------------------------
 
-func TestControlPlaneMultipleInstances(t *testing.T) {
+func TestControlPlaneSingleInstance(t *testing.T) {
 	metricName := "apiserver_current_inflight_requests"
 	results, err := queryCache.Get(context.Background(), metricName)
 	require.NoError(t, err, "querying %s", metricName)
@@ -216,7 +221,7 @@ func TestControlPlaneMultipleInstances(t *testing.T) {
 	t.Logf("found %d results from %d distinct API server instance(s): %v",
 		len(results), len(instances), keys)
 
-	require.True(t, len(instances) >= 2,
-		"expected metrics from >= 2 distinct API server instances, got %d: %v",
+	require.Len(t, instances, 1,
+		"expected metrics from exactly 1 API server instance (GKE's managed control plane), got %d: %v",
 		len(instances), keys)
 }

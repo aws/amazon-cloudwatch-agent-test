@@ -287,15 +287,14 @@ func TestHostResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/host_image_id", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
-			require.NoError(t, err, "querying %s", metricName)
-			require.NotEmpty(t, results, "%s not available", metricName)
-			for _, r := range results {
-				imageID, ok := r.Labels.Resource["host.image.id"]
-				require.True(t, ok, "%s missing @resource.host.image.id", metricName)
-				require.True(t, strings.HasPrefix(imageID, "ami-"),
-					"%s host.image.id should start with 'ami-', got '%s'", metricName, imageID)
-			}
+			// The chart's gcp resourcedetection block for this pipeline has no host.image.id key at all
+			// (_otel-container-insights-config.tpl's gcp resource_attributes list: cloud.account.id,
+			// cloud.availability_zone, cloud.platform, cloud.provider, cloud.region, host.id, host.name,
+			// k8s.cluster.name -- unlike ec2's block, which lists host.type and host.image.id explicitly).
+			// Not a toggle to enable: the gcp detector has no such attribute to configure. Confirmed
+			// absent as a key, not an empty value: run 46823376128 (2026-12-02) reported "missing
+			// @resource.host.image.id".
+			t.Skip("GKE: host.image.id is not a configurable attribute of the chart's gcp resourcedetection block (confirmed against chart source); confirmed absent on run 46823376128, 2026-12-02")
 		})
 	}
 }

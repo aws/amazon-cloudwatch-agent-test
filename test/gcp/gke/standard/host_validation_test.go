@@ -112,10 +112,15 @@ func TestUniqueHostIdPerNode(t *testing.T) {
 	require.True(t, len(nodeToHostID) >= 1, "Expected at least 1 node with host.id, got %d", len(nodeToHostID))
 }
 
-// TestCloudRegionMatchesConfig — drop-in port of EKS's test, unmodified. EKS's own version skips a
-// series silently if cloud.region is empty, so this won't visibly fail on GKE even though cloud.region
-// is confirmed absent from every GKE metric -- that's EKS's own lenient design, not a GKE-specific choice.
+// TestCloudRegionMatchesConfig -- cloud.region is enabled in the chart's gcp resourcedetection block for
+// every pipeline (_otel-container-insights-config.tpl and _otel-container-insights-cluster-scraper-config.tpl,
+// confirmed from chart source), and run 46823376128 (2026-12-02) reported it with a real GCP region value
+// ("us-east1"). Uses that cloud.region value directly and compares it to the configured GCP region:
+// env.GCPZone (the test's own -gcpZone flag, e.g. "us-east1-c") reduced to its region via regionFromZone --
+// not cfg.Region, which is the AWS region storing CloudWatch metrics. Stays lenient on absence like EKS's
+// original, since cloud.region isn't populated on every pipeline.
 func TestCloudRegionMatchesConfig(t *testing.T) {
+	expectedRegion := regionFromZone(env.GCPZone)
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
@@ -126,7 +131,7 @@ func TestCloudRegionMatchesConfig(t *testing.T) {
 				if region == "" {
 					continue
 				}
-				require.Equal(t, cfg.Region, region, "%s cloud.region", metricName)
+				require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 			}
 		})
 	}
@@ -145,17 +150,16 @@ func TestCloudAccountMatchesConfig(t *testing.T) {
 	})
 }
 
-// TestCloudAvailabilityZonePresent — drop-in port of EKS's test, unmodified. The HasPrefix check
-// assumes AWS's zone-naming convention (an AZ like "us-east-2a" starts with its region "us-east-2") and
-// compares against cfg.Region, the AWS region storing the metrics -- not the GCP zone/region GKE itself
-// runs in. Not adapted: expected to fail, since a GCP zone like "us-east1-c" has no reason to share a
-// prefix with an unrelated AWS region string.
+// TestCloudAvailabilityZonePresent -- cloud.availability_zone is enabled in the chart's gcp
+// resourcedetection block and confirmed present on every host-enriched metric. Checks the AZ value
+// directly against the configured GCP zone, env.GCPZone (the test's own -gcpZone flag) -- not cfg.Region
+// (the AWS region storing CloudWatch metrics), which EKS's original compares a region prefix against;
+// this test is about the AZ, so it compares the AZ, not a region derived from it.
 func TestCloudAvailabilityZonePresent(t *testing.T) {
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
 		az := l["cloud.availability_zone"]
 		require.True(t, az != "", "%s missing cloud.availability_zone", metricName)
-		require.True(t, strings.HasPrefix(az, cfg.Region),
-			"%s cloud.availability_zone=%s should start with region %s", metricName, az, cfg.Region)
+		require.Equal(t, env.GCPZone, az, "%s cloud.availability_zone", metricName)
 	})
 }
 

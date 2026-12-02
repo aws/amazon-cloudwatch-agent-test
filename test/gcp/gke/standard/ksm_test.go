@@ -247,12 +247,15 @@ func TestKSM_NodeBucket_HasNodeName(t *testing.T) {
 	}
 }
 
-// TestKSM_NodeBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail: the
-// chart's gcp resourcedetection block disables host.id/host.name for this pipeline (confirmed against
-// chart source), and host.type/host.image.id don't exist on GCP at all -- not dropped, so the failure
-// is reportable.
+// TestKSM_NodeBucket_HasHostAttributes — drop-in port of EKS's test. Skipped: the cwagent-node-metadata
+// Lease mechanism that re-attaches host.* to KSM metrics is hard-wired to EC2 IMDS in the agent's own Go
+// source (extension/entitystore/leasewriter.go has no k8sMode branch), so it can never populate on GKE --
+// not a chart config gap. Confirmed failing for real on run 46823376128 (2026-12-02, cluster
+// cwa-gke-integ-a29853a18c6219d9); skipped with this context, rather than left failing once this suite
+// stops running as WIP, at the user's explicit direction.
 func TestKSM_NodeBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	t.Skip("GKE: host.* never attaches to KSM metrics -- the cwagent-node-metadata Lease writer is hard-wired to EC2 IMDS (extension/entitystore/leasewriter.go), no k8sMode branch; confirmed on run 46823376128, 2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9")
 	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmNodeBucket {
 		metricName := metricName
@@ -274,8 +277,15 @@ func TestKSM_NodeBucket_HasHostAttributes(t *testing.T) {
 	}
 }
 
+// TestKSM_NodeBucket_HostImageIDStartsWithAMI — drop-in port of EKS's test. Skipped: same Lease root
+// cause as TestKSM_NodeBucket_HasHostAttributes -- host.image.id is one of the 5 annotations the
+// cwagent-node-metadata Lease carries, and the Lease writer is hard-wired to EC2 IMDS
+// (extension/entitystore/leasewriter.go, no k8sMode branch), so it's never populated here. Confirmed
+// empty, not just non-AMI, on run 46823376128 (2026-12-02): "host.image.id= should start with ami-".
+// Skipped with this context at the user's explicit direction.
 func TestKSM_NodeBucket_HostImageIDStartsWithAMI(t *testing.T) {
 	t.Parallel()
+	t.Skip("GKE: host.image.id never attaches to KSM metrics -- same cwagent-node-metadata Lease root cause as TestKSM_NodeBucket_HasHostAttributes (EC2 IMDS-only LeaseWriter); confirmed empty on run 46823376128, 2026-12-02")
 	for _, metricName := range ksmNodeBucket {
 		metricName := metricName
 		t.Run(metricName, func(t *testing.T) {
@@ -440,11 +450,14 @@ func TestKSM_PodBucket_HasNodeName(t *testing.T) {
 	}
 }
 
-// TestKSM_PodBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail: no
-// result here is expected to carry host.id at all (confirmed against chart source for this pipeline),
-// so the final hasHost requirement should fail -- not dropped, so the failure is reportable.
+// TestKSM_PodBucket_HasHostAttributes — drop-in port of EKS's test. Skipped: same root cause as
+// TestKSM_NodeBucket_HasHostAttributes -- the cwagent-node-metadata Lease writer is hard-wired to EC2
+// IMDS (extension/entitystore/leasewriter.go, no k8sMode branch), so host.* never attaches here either.
+// Confirmed failing for real on run 46823376128 (2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9);
+// skipped with this context at the user's explicit direction.
 func TestKSM_PodBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	t.Skip("GKE: host.* never attaches to KSM metrics -- the cwagent-node-metadata Lease writer is hard-wired to EC2 IMDS (extension/entitystore/leasewriter.go), no k8sMode branch; confirmed on run 46823376128, 2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9")
 	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmPodBucket {
 		metricName := metricName
@@ -814,11 +827,14 @@ func TestKSM_ContainerBucket_HasPodIdentity(t *testing.T) {
 	}
 }
 
-// TestKSM_ContainerBucket_HasHostAttributes — drop-in port of EKS's test, unmodified. Expected to fail:
-// no result here is expected to carry host.id at all (confirmed against chart source for this
-// pipeline), so the final hasHost requirement should fail -- not dropped, so the failure is reportable.
+// TestKSM_ContainerBucket_HasHostAttributes — drop-in port of EKS's test. Skipped: same root cause as
+// TestKSM_NodeBucket_HasHostAttributes -- the cwagent-node-metadata Lease writer is hard-wired to EC2
+// IMDS (extension/entitystore/leasewriter.go, no k8sMode branch), so host.* never attaches here either.
+// Confirmed failing for real on run 46823376128 (2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9);
+// skipped with this context at the user's explicit direction.
 func TestKSM_ContainerBucket_HasHostAttributes(t *testing.T) {
 	t.Parallel()
+	t.Skip("GKE: host.* never attaches to KSM metrics -- the cwagent-node-metadata Lease writer is hard-wired to EC2 IMDS (extension/entitystore/leasewriter.go), no k8sMode branch; confirmed on run 46823376128, 2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9")
 	hostAttrs := []string{"host.id", "host.name", "host.type", "host.image.id"}
 	for _, metricName := range ksmContainerBucket {
 		metricName := metricName
@@ -1586,8 +1602,14 @@ func TestKSM_ClusterBucket_NoNodeLabels(t *testing.T) {
 // LEASE VALIDATION
 // =============================================================================
 
+// TestKSM_LeaseExistence — drop-in port of EKS's test. Skipped: the cwagent-node-metadata Lease is
+// written by a DaemonSet-side LeaseWriter hard-wired to EC2 IMDS (extension/entitystore/leasewriter.go,
+// no k8sMode branch), so no Lease is ever created on GKE. Confirmed failing for real on run 46823376128
+// (2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9); skipped with this context at the user's explicit
+// direction.
 func TestKSM_LeaseExistence(t *testing.T) {
 	t.Parallel()
+	t.Skip("GKE: no cwagent-node-metadata Lease is ever created -- the LeaseWriter is hard-wired to EC2 IMDS (extension/entitystore/leasewriter.go), no k8sMode branch; confirmed on run 46823376128, 2026-12-02, cluster cwa-gke-integ-a29853a18c6219d9")
 	gt := getGroundTruth(t)
 
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
