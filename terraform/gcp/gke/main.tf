@@ -45,12 +45,18 @@ resource "google_container_cluster" "cwagent" {
     # label, as the EKS stack does with its node group (the EKS value is "blue"); filters' labels are
     # fixtures for the chart's otelFilters (nodeLabels.include/exclude), copied from
     # terraform/eks/daemon/otel-filters/main.tf's local.node_labels -- the two karpenter.k8s.aws keys
-    # are fixtures too (no Karpenter runs on this cluster; EKS's own comment notes the same); attr_limit
-    # reuses this pool as its "low" node (see local.al_labels below).
+    # are fixtures too (no Karpenter runs on this cluster; EKS's own comment notes the same).
+    #
+    # attr_limit's labels do NOT go here: GKE's node_config.labels has a 1024-byte cap on combined
+    # key/value pairs (confirmed against a real apply -- "low"'s 117 labels hit "googleapi: Error 400:
+    # Cluster.node_config.labels must contain less than 1024 bytes of key/value pairs"), well under
+    # what low (117 labels) and mid (129) need. They're applied instead via kubectl against the live
+    # Node objects after creation (null_resource.attr_limit_node_labels, below) -- the Kubernetes API
+    # has no such cap, only GKE's node-pool-create API does -- which keeps EKS's exact key names and
+    # calibrated padding counts (108/120/20) intact rather than forcing a GKE-specific recalibration.
     labels = (
       local.is_standard ? { "ci-test.example.com/node-color" = "blue" } :
       local.is_filters ? local.filters_node_labels :
-      local.is_attr_limit ? local.al_labels["low"] :
       {}
     )
   }
@@ -380,10 +386,12 @@ resource "helm_release" "aws_observability" {
 
 #####################################################################
 # attr_limit: 2 extra node pools. The cluster's own default pool (above) doubles as the "low" node;
-# these two cover "mid" and "high" -- 3 differently-labeled single-node pools, same shape as EKS's 3
-# aws_eks_node_group resources (terraform/eks/daemon/otel-attr-limit/main.tf), and more direct than
-# AKS's single-pool-plus-kubectl-label workaround (AKS has no per-pool labels at node-pool-create time
-# the way GKE/EKS do, so it labels nodes after the fact instead).
+# these two cover "mid" and "high" -- 3 single-node pools, same shape as EKS's 3 aws_eks_node_group
+# resources (terraform/eks/daemon/otel-attr-limit/main.tf). None of the 3 set `labels` here -- see the
+# cluster resource's own comment above for why (GKE's 1024-byte node_config.labels cap); all 3 get
+# their sentinel/padding labels from null_resource.attr_limit_node_labels below instead, same
+# end state as AKS's port, though AKS needed it for a different reason (no per-pool labels on AKS at
+# all, vs. GKE's per-pool labels existing but being too small a field for this suite's label volume).
 #####################################################################
 resource "google_container_node_pool" "attr_limit_mid" {
   count      = local.is_attr_limit ? 1 : 0
@@ -396,7 +404,6 @@ resource "google_container_node_pool" "attr_limit_mid" {
     machine_type = var.gke_node_machine_type
     disk_size_gb = 50
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    labels       = local.al_labels["mid"]
   }
 }
 
@@ -411,7 +418,44 @@ resource "google_container_node_pool" "attr_limit_high" {
     machine_type = var.gke_node_machine_type
     disk_size_gb = 50
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    labels       = local.al_labels["high"]
+  }
+}
+
+# Applies each tier's sentinel/padding labels directly to the Node objects via kubectl, after they
+# exist -- the Kubernetes API has no byte cap on label size (only GKE's node-pool-create API does).
+# cloud.google.com/gke-nodepool is GKE's own built-in label (always present, not something this
+# module sets) naming which pool a node belongs to, so each tier's node is found precisely by its
+# pool name, unlike AKS's port, which has no such label to select on and has to sort node names and
+# guess instead.
+resource "null_resource" "attr_limit_node_labels" {
+  count = local.is_attr_limit ? 1 : 0
+  depends_on = [
+    google_container_cluster.cwagent,
+    google_container_node_pool.attr_limit_mid,
+    google_container_node_pool.attr_limit_high,
+  ]
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -e
+      KC='${local_sensitive_file.kubeconfig.filename}'
+      label_pool() {
+        pool="$1"; shift
+        node=""
+        for i in $(seq 1 30); do
+          node=$(kubectl --kubeconfig="$KC" get nodes -l "cloud.google.com/gke-nodepool=$pool" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+          [ -n "$node" ] && break
+          sleep 10
+        done
+        if [ -z "$node" ]; then
+          echo "no Ready node found for pool $pool after 5 minutes" >&2
+          exit 1
+        fi
+        kubectl --kubeconfig="$KC" label --overwrite node "$node" "$@"
+      }
+      label_pool "default-pool" ${join(" ", [for k, v in local.al_labels["low"] : "'${k}=${v}'"])}
+      label_pool "attr-limit-mid" ${join(" ", [for k, v in local.al_labels["mid"] : "'${k}=${v}'"])}
+      label_pool "attr-limit-high" ${join(" ", [for k, v in local.al_labels["high"] : "'${k}=${v}'"])}
+    EOT
   }
 }
 
@@ -1002,6 +1046,9 @@ resource "kubernetes_deployment_v1" "attr_limit_nginx" {
     google_container_cluster.cwagent,
     google_container_node_pool.attr_limit_mid,
     google_container_node_pool.attr_limit_high,
+    # The "ci-test.example.com/attr-limit-node" label each pod's node_selector matches on is applied by
+    # this resource, not node_config -- the pod can't schedule until it has run.
+    null_resource.attr_limit_node_labels,
   ]
 }
 
