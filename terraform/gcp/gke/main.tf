@@ -275,18 +275,17 @@ locals {
   #
   # al_region: the region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter>
   # zone-naming convention -- same derivation as the Go regionFromZone() helper in the test code.
-  # Experimental, attr_limit-only: this suite's cluster is regional (google_container_cluster.cwagent's
-  # `location` below), not zonal like every other suite here, specifically to get a real
-  # cloud.region value (the resourcedetection gcp provider is documented to set cloud.region only for
-  # regional GKE clusters, cloud.availability_zone only for zonal ones -- our zonal clusters elsewhere
-  # in this file are the likely reason cloud.region-dependent checks have been inconsistent) and to
-  # observe whether a regional cluster's replicated control plane changes
-  # TestControlPlaneSingleInstance's result. node_locations pins
-  # actual node placement to the single zone var.gcp_zone on the cluster and both extra node pools, so
-  # this doesn't 3x the node count per tier (GKE's default for a regional cluster with no
-  # node_locations override is one node per zone in the region, not one total). Scoped to attr_limit's
-  # own terraform state only, at the user's explicit direction -- not proposed for the shared cluster
-  # the other suites use.
+  # attr_limit-only: this suite's cluster is regional (google_container_cluster.cwagent's `location`
+  # below), not zonal like every other suite here. On a regional GKE cluster, the gcp resourcedetection
+  # provider sets a real cloud.region on the node-agent pipeline but not cloud.availability_zone -- the
+  # reverse of a zonal cluster, which gets availability_zone but not region; confirmed directly from the
+  # agent's own log ("detected resource information", internal/resourcedetection.go:209, run
+  # 46886383054, 2026-12-02). A regional cluster's control plane is replicated across the region's
+  # zones, but this doesn't change TestControlPlaneSingleInstance's result: confirmed on run
+  # 46917238956 that GKE's apiserver still reports a single service.instance.id regardless. node_locations
+  # pins actual node placement to the single zone var.gcp_zone on the cluster and both extra node pools,
+  # so this doesn't 3x the node count per tier (GKE's default for a regional cluster with no
+  # node_locations override is one node per zone in the region, not one total).
   al_region = replace(var.gcp_zone, "/-[a-z]$/", "")
 
   al_tier1_sentinels = { "helm.sh/chart" = "test-chart", "release" = "test-release" }
