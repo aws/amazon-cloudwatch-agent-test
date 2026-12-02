@@ -217,14 +217,12 @@ func TestCloudResourceDetection(t *testing.T) {
 					"%s cloud.platform=%q, want gcp_kubernetes_engine", metricName, platform)
 			}
 		})
-		// This cluster is regional (google_container_cluster.cwagent's own comment in
-		// terraform/gcp/gke/main.tf), and the gcp resourcedetection provider is confirmed, from the
-		// agent's own log ("detected resource information", internal/resourcedetection.go:209, run
-		// 46917238956, 2026-12-02), to set a real cloud.region on this pipeline -- so /region reads it
-		// directly. The same log confirms this pipeline does NOT set cloud.availability_zone on a
-		// regional cluster (the reverse of a zonal cluster, where it has availability_zone but not
-		// region -- see TestCloudRegionPresent in this package), so /availability_zone is skipped rather
-		// than left to fail. Adapted at the user's explicit direction, not an autonomous substitution.
+		// This suite's GKE cluster is regional, not zonal. On a regional cluster, the gcp
+		// resourcedetection provider sets a real cloud.region on this pipeline but not
+		// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but
+		// not region. Confirmed directly from the agent's own log ("detected resource information",
+		// internal/resourcedetection.go:209, run 46917238956, 2026-12-02). /region reads cloud.region
+		// directly; /availability_zone is skipped rather than left to fail.
 		t.Run(metricName+"/region", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)

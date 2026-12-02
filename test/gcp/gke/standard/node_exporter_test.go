@@ -7,7 +7,6 @@ package standard
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -130,20 +129,15 @@ func TestNodeExporterNoWorkloadLabels(t *testing.T) {
 }
 
 // TestNodeExporterNodeGroupCoverage is the GKE version of the EKS node-group check, which filters by EC2
-// host.type. The standard suite's single node pool is GKE's implicit "default-pool" (see
-// kubeletstats_test.go's TestKubeletstatsNodeGroupCoverage for why this is a substring, not a prefix,
-// match).
+// host.type. Filters on GKE's own built-in node label, cloud.google.com/gke-nodepool, confirmed to
+// survive to CloudWatch (see TestAllNodeGroupsPresent's own comment in host_validation_test.go).
 func TestNodeExporterNodeGroupCoverage(t *testing.T) {
 	t.Run("default-pool", func(t *testing.T) {
-		results, err := queryCache.Get(context.Background(), "node_load1")
-		require.NoError(t, err, "querying node_load1")
-		found := 0
-		for _, r := range results {
-			if strings.Contains(r.Labels.Resource["k8s.node.name"], "default-pool") {
-				found++
-			}
-		}
-		require.True(t, found > 0, "node-exporter missing from default-pool nodes")
+		results, err := queryCache.GetWithFilter(context.Background(), "node_load1", map[string]string{
+			"@resource.k8s.node.label.cloud.google.com/gke-nodepool": "default-pool",
+		})
+		require.NoError(t, err, "querying node_load1 on the default pool")
+		require.True(t, len(results) > 0, "node-exporter missing from the default pool")
 	})
 }
 

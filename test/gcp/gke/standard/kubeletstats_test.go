@@ -166,14 +166,12 @@ func TestKubeletstatsCloudDetection(t *testing.T) {
 				require.Equal(t, "gcp_kubernetes_engine", r.Labels.Resource["cloud.platform"], "%s cloud.platform", metricName)
 			}
 		})
-		// This cluster is regional (google_container_cluster.cwagent's own comment in
-		// terraform/gcp/gke/main.tf), and the gcp resourcedetection provider is confirmed, from the
-		// agent's own log ("detected resource information", internal/resourcedetection.go:209, run
-		// 46917238956, 2026-12-02), to set a real cloud.region on this pipeline for a regional cluster --
-		// so this reads it directly, rather than deriving it from cloud.availability_zone (which the same
-		// log confirms this pipeline does NOT set on a regional cluster -- see TestCloudRegionPresent in
-		// host_validation_test.go for the zonal-cluster case, where it's the reverse). Adapted at the
-		// user's explicit direction, not an autonomous substitution.
+		// This suite's GKE cluster is regional, not zonal. On a regional cluster, the gcp
+		// resourcedetection provider sets a real cloud.region on this pipeline but not
+		// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but
+		// not region. Confirmed directly from the agent's own log ("detected resource information",
+		// internal/resourcedetection.go:209, run 46917238956, 2026-12-02). Reads cloud.region directly
+		// rather than deriving it from availability_zone.
 		t.Run(metricName+"/region", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
@@ -273,22 +271,16 @@ func TestKubeletstatsUnitValidation(t *testing.T) {
 }
 
 // TestKubeletstatsNodeGroupCoverage is the GKE version of the EKS node-group check, which filters by EC2
-// host.type. The standard suite's single node pool is GKE's implicit default: since
-// google_container_cluster.cwagent sets no explicit node pool name, GKE names it "default-pool" and its
-// nodes "gke-<cluster-name>-default-pool-<hash>-<id>" -- unlike AKS, where the pool's own name ("default")
-// is a literal prefix, so this checks for the substring rather than a prefix.
+// host.type. Filters on GKE's own built-in node label, cloud.google.com/gke-nodepool, confirmed to
+// survive to CloudWatch (see TestAllNodeGroupsPresent's own comment in host_validation_test.go).
 func TestKubeletstatsNodeGroupCoverage(t *testing.T) {
 	t.Run("default-pool", func(t *testing.T) {
-		results, err := queryCache.Get(context.Background(), "k8s.node.cpu.usage")
-		require.NoError(t, err, "querying k8s.node.cpu.usage")
-		found := 0
-		for _, r := range results {
-			if strings.Contains(r.Labels.Resource["k8s.node.name"], "default-pool") {
-				found++
-			}
-		}
-		require.True(t, found > 0,
-			"kubeletstats missing from default-pool nodes - kubeletstatsreceiver not scraping?")
+		results, err := queryCache.GetWithFilter(context.Background(), "k8s.node.cpu.usage", map[string]string{
+			"@resource.k8s.node.label.cloud.google.com/gke-nodepool": "default-pool",
+		})
+		require.NoError(t, err, "querying k8s.node.cpu.usage on the default pool")
+		require.True(t, len(results) > 0,
+			"kubeletstats missing from the default pool - kubeletstatsreceiver not scraping?")
 	})
 }
 

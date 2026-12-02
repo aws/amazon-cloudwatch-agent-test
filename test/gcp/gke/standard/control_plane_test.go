@@ -98,15 +98,12 @@ func TestControlPlaneClusterIdentity(t *testing.T) {
 func TestControlPlaneCloudDetection(t *testing.T) {
 	// GCP version of the EKS test, which asserts cloud.provider=aws, a region and a 12-digit AWS account ID.
 	// On GKE: provider gcp, platform gcp_kubernetes_engine, and the GCP project as the account ID -- same
-	// gcp resourcedetection block as kubeletstats_test.go's TestKubeletstatsCloudDetection. The /region
-	// subtest reads cloud.region directly: this cluster is regional (google_container_cluster.cwagent's
-	// own comment in terraform/gcp/gke/main.tf), and the gcp resourcedetection provider is confirmed, from
-	// the agent's own log ("detected resource information", internal/resourcedetection.go:209, run
-	// 46917238956, 2026-12-02), to set a real cloud.region on this pipeline for a regional cluster --
-	// cloud.availability_zone is NOT set on this same pipeline for a regional cluster (confirmed absent in
-	// that same log), the reverse of a zonal cluster, where this pipeline has availability_zone but not
-	// region (see TestCloudRegionPresent in host_validation_test.go). Adapted at the user's explicit
-	// direction, not an autonomous substitution.
+	// gcp resourcedetection block as kubeletstats_test.go's TestKubeletstatsCloudDetection. This suite's
+	// GKE cluster is regional, not zonal. The /region subtest reads cloud.region directly: on a regional
+	// cluster, the gcp resourcedetection provider sets a real cloud.region on this pipeline but not
+	// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but not
+	// region. Confirmed directly from the agent's own log ("detected resource information",
+	// internal/resourcedetection.go:209, run 46917238956, 2026-12-02).
 	for _, metricName := range metricNames(controlPlaneMetrics) {
 		t.Run(metricName+"/provider", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)

@@ -150,17 +150,14 @@ func TestCloudAccountMatchesConfig(t *testing.T) {
 	})
 }
 
-// TestCloudRegionPresent -- ported from EKS/AKS's TestCloudAvailabilityZonePresent. This cluster is
-// regional (google_container_cluster.cwagent's own comment in terraform/gcp/gke/main.tf), and the gcp
-// resourcedetection provider is confirmed, from the agent's own log ("detected resource information",
-// internal/resourcedetection.go:209, run 46917238956, 2026-12-02), to set a real cloud.region on this
-// pipeline for a regional cluster -- but NOT cloud.availability_zone, which that same log confirms is
-// absent here on a regional cluster. This is the reverse of a zonal cluster, where this pipeline has
-// cloud.availability_zone but not cloud.region (see TestCloudRegionMatchesConfig's own comment, which
-// predates this cluster becoming regional and is the case for GKE's other, still-zonal suites). Ported
-// to check cloud.region instead of availability_zone so the suite still has one hard presence+value
-// check on whichever of the two attributes this cluster topology actually provides, rather than losing
-// that coverage entirely. Adapted at the user's explicit direction, not an autonomous substitution.
+// TestCloudRegionPresent -- ported from EKS/AKS's TestCloudAvailabilityZonePresent. This suite's GKE
+// cluster is regional, not zonal. On a regional cluster, the gcp resourcedetection provider sets a real
+// cloud.region on this pipeline but not cloud.availability_zone -- the reverse of a zonal GKE cluster,
+// which gets availability_zone but not region. Confirmed directly from the agent's own log ("detected
+// resource information", internal/resourcedetection.go:209, run 46917238956, 2026-12-02): the logged
+// resource has cloud.region="us-east1" and no cloud.availability_zone key at all. Checks cloud.region
+// instead of availability_zone so the suite keeps one hard presence+value check on whichever of the two
+// attributes this cluster topology actually provides.
 func TestCloudRegionPresent(t *testing.T) {
 	expectedRegion := regionFromZone(env.GCPZone)
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
@@ -240,7 +237,6 @@ func TestPodScheduledOnCorrectNode(t *testing.T) {
 // and the upstream gcp detector, not guessed. This checks what's directly verifiable from the metric
 // itself instead: host.id is syntactically a GCE numeric instance ID (digits only), not some other kind
 // of string. Narrower than an equality cross-check, but a real assertion on the actual metric value.
-// Adapted at the user's explicit direction, not an autonomous substitution.
 func TestHostIdMatchesProviderID(t *testing.T) {
 	perHostMetric(t, func(t *testing.T, metricName string, l map[string]string) {
 		hostID := l["host.id"]
@@ -573,21 +569,18 @@ func TestJobOwnerMatchesKubernetesAPI(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestAllNodeGroupsPresent — the default node pool must have at least one node reporting metrics.
-// GKE names its default pool's nodes "gke-<cluster-name>-default-pool-<hash>-<id>" (see
-// kubeletstats_test.go's TestKubeletstatsNodeGroupCoverage); there's no node-pool label equivalent to
-// AKS's kubernetes.azure.com/agentpool to filter the query on, so this matches on node name instead.
+// GKE's own built-in node label, cloud.google.com/gke-nodepool, names the pool a node belongs to
+// (AKS's equivalent is kubernetes.azure.com/agentpool). Confirmed from the chart's
+// unconditional_removal_keys list (_otel-container-insights-config.tpl's awsattributelimit processor)
+// that cloud.google.com/gke-nodepool is not on it -- only AWS/EKS-specific keys are -- so it survives
+// to CloudWatch as k8s.node.label.cloud.google.com/gke-nodepool on a cluster whose label count stays
+// under the 150-attribute cap that would otherwise trigger the processor's progressive pruning tiers.
 // ---------------------------------------------------------------------------
 
 func TestAllNodeGroupsPresent(t *testing.T) {
-	results, err := queryCache.Get(context.Background(), "node_load1")
-	require.NoError(t, err, "querying node_load1")
-	require.NotEmpty(t, results, "node_load1 not available")
-
-	found := 0
-	for _, r := range results {
-		if strings.Contains(r.Labels.Resource["k8s.node.name"], "default-pool") {
-			found++
-		}
-	}
-	require.True(t, found > 0, "no metrics from the default-pool nodes — it may have been deleted")
+	results, err := queryCache.GetWithFilter(context.Background(), "node_load1", map[string]string{
+		"@resource.k8s.node.label.cloud.google.com/gke-nodepool": "default-pool",
+	})
+	require.NoError(t, err, "querying node_load1 on the default pool")
+	require.True(t, len(results) > 0, "no metrics from the default node pool — it may have been deleted")
 }
