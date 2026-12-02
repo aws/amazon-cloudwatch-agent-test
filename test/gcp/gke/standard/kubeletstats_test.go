@@ -18,8 +18,10 @@ const scopeKubeletstats = "github.com/open-telemetry/opentelemetry-collector-con
 var kubeletstatsMetricNamesList = metricNames(kubeletstatsMetrics)
 
 // regionFromZone derives a GCP region from a zone name (e.g. "us-east1-c" -> "us-east1"), using GCP's
-// <region>-<letter> zone-naming convention. Used in place of cloud.region, which is confirmed absent from
-// GKE's resource attributes entirely -- cloud.availability_zone is present and derivable instead.
+// <region>-<letter> zone-naming convention. Used to compute the expected region from env.GCPZone (the
+// test's own -gcpZone flag) to compare against cloud.region or cloud.availability_zone as read back from
+// a metric -- which one of those two is actually present differs by cluster type and pipeline (see
+// TestCloudRegionPresent in host_validation_test.go for the confirmed split).
 func regionFromZone(zone string) string {
 	idx := strings.LastIndex(zone, "-")
 	if idx == -1 {
@@ -164,22 +166,21 @@ func TestKubeletstatsCloudDetection(t *testing.T) {
 				require.Equal(t, "gcp_kubernetes_engine", r.Labels.Resource["cloud.platform"], "%s cloud.platform", metricName)
 			}
 		})
-		// cloud.region itself is confirmed absent from GKE's resource attributes entirely (not just
-		// unequal; a real run showed this pipeline's gcp resourcedetection never sets it). Rather than
-		// require the nonexistent key, this derives a region from cloud.availability_zone (confirmed
-		// present on this pipeline) and checks it matches the region derived the same way from the
-		// configured zone -- a real check against available data, not a requirement on a key that
-		// doesn't exist. Adapted at the user's explicit direction, not an autonomous substitution.
+		// This suite's GKE cluster is regional, not zonal. On a regional cluster, the gcp
+		// resourcedetection provider sets a real cloud.region on this pipeline but not
+		// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but
+		// not region. Confirmed directly from the agent's own log ("detected resource information",
+		// internal/resourcedetection.go:209, run 46917238956, 2026-12-02). Reads cloud.region directly
+		// rather than deriving it from availability_zone.
 		t.Run(metricName+"/region", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			expectedRegion := regionFromZone(env.GCPZone)
 			for _, r := range results {
-				az, ok := r.Labels.Resource["cloud.availability_zone"]
-				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-				require.Equal(t, expectedRegion, regionFromZone(az),
-					"%s region derived from cloud.availability_zone=%s", metricName, az)
+				region, ok := r.Labels.Resource["cloud.region"]
+				require.True(t, ok, "%s missing @resource.cloud.region", metricName)
+				require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
@@ -270,22 +271,16 @@ func TestKubeletstatsUnitValidation(t *testing.T) {
 }
 
 // TestKubeletstatsNodeGroupCoverage is the GKE version of the EKS node-group check, which filters by EC2
-// host.type. The standard suite's single node pool is GKE's implicit default: since
-// google_container_cluster.cwagent sets no explicit node pool name, GKE names it "default-pool" and its
-// nodes "gke-<cluster-name>-default-pool-<hash>-<id>" -- unlike AKS, where the pool's own name ("default")
-// is a literal prefix, so this checks for the substring rather than a prefix.
+// host.type. Filters on GKE's own built-in node label, cloud.google.com/gke-nodepool, confirmed to
+// survive to CloudWatch (see TestAllNodeGroupsPresent's own comment in host_validation_test.go).
 func TestKubeletstatsNodeGroupCoverage(t *testing.T) {
 	t.Run("default-pool", func(t *testing.T) {
-		results, err := queryCache.Get(context.Background(), "k8s.node.cpu.usage")
-		require.NoError(t, err, "querying k8s.node.cpu.usage")
-		found := 0
-		for _, r := range results {
-			if strings.Contains(r.Labels.Resource["k8s.node.name"], "default-pool") {
-				found++
-			}
-		}
-		require.True(t, found > 0,
-			"kubeletstats missing from default-pool nodes - kubeletstatsreceiver not scraping?")
+		results, err := queryCache.GetWithFilter(context.Background(), "k8s.node.cpu.usage", map[string]string{
+			"@resource.k8s.node.label.cloud.google.com/gke-nodepool": "default-pool",
+		})
+		require.NoError(t, err, "querying k8s.node.cpu.usage on the default pool")
+		require.True(t, len(results) > 0,
+			"kubeletstats missing from the default pool - kubeletstatsreceiver not scraping?")
 	})
 }
 

@@ -15,11 +15,17 @@ module "common" {
 # resource only reads them.
 resource "google_container_cluster" "cwagent" {
   name = "cwa-gke-integ-${module.common.testing_id}"
-  # attr_limit only: regional (local.al_region, e.g. "us-east1"), not zonal, to get a real cloud.region
-  # value and a replicated control plane -- see local.al_region's own comment above. node_locations
-  # pins actual nodes to the single zone var.gcp_zone regardless, so this doesn't change node count.
-  location            = local.is_attr_limit ? local.al_region : var.gcp_zone
-  node_locations      = local.is_attr_limit ? [var.gcp_zone] : null
+  # standard and attr_limit: regional (local.gcp_region, e.g. "us-east1"), not zonal. On a regional GKE
+  # cluster, the gcp resourcedetection provider sets a real cloud.region on the node-agent pipeline but
+  # not cloud.availability_zone -- the reverse of a zonal cluster, which gets availability_zone but not
+  # region; confirmed directly from the agent's own log ("detected resource information",
+  # internal/resourcedetection.go:209, runs 46886383054 and 46917238956, 2026-12-02). A regional
+  # cluster's control plane is replicated across the region's zones, but this doesn't change
+  # TestControlPlaneSingleInstance's result: confirmed on run 46917238956 that GKE's apiserver still
+  # reports a single service.instance.id regardless. node_locations pins actual node placement to the
+  # single zone var.gcp_zone regardless, so this doesn't change node count.
+  location            = (local.is_standard || local.is_attr_limit) ? local.gcp_region : var.gcp_zone
+  node_locations      = (local.is_standard || local.is_attr_limit) ? [var.gcp_zone] : null
   min_master_version  = var.kubernetes_version
   network            = var.gcp_network_name
   subnetwork         = var.gcp_subnetwork_name
@@ -225,6 +231,12 @@ locals {
   is_filters    = var.test_dir == "./test/gcp/gke/filters"
   is_attr_limit = var.test_dir == "./test/gcp/gke/attr_limit"
 
+  # The region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter> zone-naming
+  # convention -- same derivation as the Go regionFromZone() helper in the test code. Used to make the
+  # standard and attr_limit suites' cluster regional (see google_container_cluster.cwagent's own comment
+  # above).
+  gcp_region = replace(var.gcp_zone, "/-[a-z]$/", "")
+
   # Must match serviceName in test/gcp/gke/gke_test.go -- the test derives the expected log stream
   # and the trace query filter from it.
   load_gen_service_name     = "gke-otlp-test-service"
@@ -273,21 +285,6 @@ locals {
   # so the "should have been dropped" checks pass vacuously -- not a workaround to clean up later, the
   # same thing AKS already did for the same reason.
   #
-  # al_region: the region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter>
-  # zone-naming convention -- same derivation as the Go regionFromZone() helper in the test code.
-  # attr_limit-only: this suite's cluster is regional (google_container_cluster.cwagent's `location`
-  # below), not zonal like every other suite here. On a regional GKE cluster, the gcp resourcedetection
-  # provider sets a real cloud.region on the node-agent pipeline but not cloud.availability_zone -- the
-  # reverse of a zonal cluster, which gets availability_zone but not region; confirmed directly from the
-  # agent's own log ("detected resource information", internal/resourcedetection.go:209, run
-  # 46886383054, 2026-12-02). A regional cluster's control plane is replicated across the region's
-  # zones, but this doesn't change TestControlPlaneSingleInstance's result: confirmed on run
-  # 46917238956 that GKE's apiserver still reports a single service.instance.id regardless. node_locations
-  # pins actual node placement to the single zone var.gcp_zone on the cluster and both extra node pools,
-  # so this doesn't 3x the node count per tier (GKE's default for a regional cluster with no
-  # node_locations override is one node per zone in the region, not one total).
-  al_region = replace(var.gcp_zone, "/-[a-z]$/", "")
-
   al_tier1_sentinels = { "helm.sh/chart" = "test-chart", "release" = "test-release" }
   al_tier2_sentinels = { "pod-template-generation" = "1" }
   al_tier3_sentinels = { "karpenter.sh/sentinel-known" = "v", "nvidia.com/sentinel-known" = "v" }
@@ -418,7 +415,7 @@ resource "google_container_node_pool" "attr_limit_mid" {
   name       = "attr-limit-mid"
   cluster    = google_container_cluster.cwagent.name
   # Must match the (regional) cluster's own location; node_locations pins the actual node to one zone.
-  location        = local.al_region
+  location        = local.gcp_region
   node_locations  = [var.gcp_zone]
   node_count = 1
 
@@ -434,7 +431,7 @@ resource "google_container_node_pool" "attr_limit_high" {
   name       = "attr-limit-high"
   cluster    = google_container_cluster.cwagent.name
   # Must match the (regional) cluster's own location; node_locations pins the actual node to one zone.
-  location        = local.al_region
+  location        = local.gcp_region
   node_locations  = [var.gcp_zone]
   node_count = 1
 

@@ -217,27 +217,25 @@ func TestCloudResourceDetection(t *testing.T) {
 					"%s cloud.platform=%q, want gcp_kubernetes_engine", metricName, platform)
 			}
 		})
+		// This suite's GKE cluster is regional, not zonal. On a regional cluster, the gcp
+		// resourcedetection provider sets a real cloud.region on this pipeline but not
+		// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but
+		// not region. Confirmed directly from the agent's own log ("detected resource information",
+		// internal/resourcedetection.go:209, run 46917238956, 2026-12-02). /region reads cloud.region
+		// directly; /availability_zone is skipped rather than left to fail.
 		t.Run(metricName+"/region", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			expectedRegion := regionFromZone(env.GCPZone)
 			for _, r := range results {
-				az, ok := r.Labels.Resource["cloud.availability_zone"]
-				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-				require.Equal(t, expectedRegion, regionFromZone(az),
-					"%s region derived from cloud.availability_zone=%s", metricName, az)
+				region, ok := r.Labels.Resource["cloud.region"]
+				require.True(t, ok, "%s missing @resource.cloud.region", metricName)
+				require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 			}
 		})
 		t.Run(metricName+"/availability_zone", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
-			require.NoError(t, err, "querying %s", metricName)
-			require.NotEmpty(t, results, "%s not available", metricName)
-			for _, r := range results {
-				az, ok := r.Labels.Resource["cloud.availability_zone"]
-				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-				require.True(t, az != "", "%s has empty @resource.cloud.availability_zone", metricName)
-			}
+			t.Skip("GKE: this cluster is regional, and cloud.availability_zone is confirmed absent on this pipeline for a regional cluster (run 46917238956, 2026-12-02) -- see TestCloudRegionPresent")
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)

@@ -98,10 +98,12 @@ func TestControlPlaneClusterIdentity(t *testing.T) {
 func TestControlPlaneCloudDetection(t *testing.T) {
 	// GCP version of the EKS test, which asserts cloud.provider=aws, a region and a 12-digit AWS account ID.
 	// On GKE: provider gcp, platform gcp_kubernetes_engine, and the GCP project as the account ID -- same
-	// gcp resourcedetection block as kubeletstats_test.go's TestKubeletstatsCloudDetection. The /region
-	// subtest no longer requires the nonexistent cloud.region key (confirmed absent from this pipeline
-	// too); it derives a region from cloud.availability_zone the same way TestKubeletstatsCloudDetection
-	// does. Adapted at the user's explicit direction, not an autonomous substitution.
+	// gcp resourcedetection block as kubeletstats_test.go's TestKubeletstatsCloudDetection. This suite's
+	// GKE cluster is regional, not zonal. The /region subtest reads cloud.region directly: on a regional
+	// cluster, the gcp resourcedetection provider sets a real cloud.region on this pipeline but not
+	// cloud.availability_zone -- the reverse of a zonal GKE cluster, which gets availability_zone but not
+	// region. Confirmed directly from the agent's own log ("detected resource information",
+	// internal/resourcedetection.go:209, run 46917238956, 2026-12-02).
 	for _, metricName := range metricNames(controlPlaneMetrics) {
 		t.Run(metricName+"/provider", func(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
@@ -125,10 +127,9 @@ func TestControlPlaneCloudDetection(t *testing.T) {
 			require.NotEmpty(t, results, "%s not available (control plane not scraped?)", metricName)
 			expectedRegion := regionFromZone(env.GCPZone)
 			for _, r := range results {
-				az, ok := r.Labels.Resource["cloud.availability_zone"]
-				require.True(t, ok, "%s missing @resource.cloud.availability_zone", metricName)
-				require.Equal(t, expectedRegion, regionFromZone(az),
-					"%s region derived from cloud.availability_zone=%s", metricName, az)
+				region, ok := r.Labels.Resource["cloud.region"]
+				require.True(t, ok, "%s missing @resource.cloud.region", metricName)
+				require.Equal(t, expectedRegion, region, "%s cloud.region", metricName)
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
