@@ -1327,6 +1327,21 @@ resource "null_resource" "integration_test" {
         -azureVMSize=${local.has_gpu ? var.aks_gpu_vm_size : var.aks_node_vm_size} \
         -azureResourceGroup=${azurerm_kubernetes_cluster.cwagent.node_resource_group} \
         -v
+      rc=$?
+      # On a failed run, print what the agent logged about resource detection (the aks and azure detectors
+      # call the Azure metadata service and ignore its errors, so a failure is otherwise silent) and the
+      # pod state. The cluster is destroyed right after, so this is the only record of it.
+      if [ $rc -ne 0 ]; then
+        echo "=== go test failed (exit $rc): agent diagnostics ==="
+        ${local.kubectl} get pods -o wide || true
+        for pod in $(${local.kubectl} get pods -o name | grep cloudwatch-agent); do
+          echo "--- $pod: resource detection, Azure metadata and errors ---"
+          ${local.kubectl} logs "$pod" --tail=-1 | grep -iE 'resourcedetection|detector|azure|aks|imds|metadata|cloud\.platform|error|warn' | tail -n 80 || true
+          echo "--- $pod: KUBERNETES_SERVICE_HOST ---"
+          ${local.kubectl} exec "$pod" -- printenv KUBERNETES_SERVICE_HOST || true
+        done
+      fi
+      exit $rc
     EOT
 
     environment = {
