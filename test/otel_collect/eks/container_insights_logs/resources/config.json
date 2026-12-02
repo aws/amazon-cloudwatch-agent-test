@@ -1,0 +1,16 @@
+{
+  "agent": {
+    "region": "${region}"
+  },
+  "opentelemetry": {
+    "cluster_name": "${cluster_name}",
+    "collect": {
+      "container_insights": {
+        "role": "node",
+        "logs": {
+          "enabled": true
+        }
+      }
+    }
+  }
+}
