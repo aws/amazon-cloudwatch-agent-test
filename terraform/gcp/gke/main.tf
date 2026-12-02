@@ -14,9 +14,13 @@ module "common" {
 # locals block below, next to suite_helm_values, so every suite switch lives in one place. This
 # resource only reads them.
 resource "google_container_cluster" "cwagent" {
-  name               = "cwa-gke-integ-${module.common.testing_id}"
-  location           = var.gcp_zone
-  min_master_version = var.kubernetes_version
+  name = "cwa-gke-integ-${module.common.testing_id}"
+  # attr_limit only: regional (local.al_region, e.g. "us-east1"), not zonal, to get a real cloud.region
+  # value and a replicated control plane -- see local.al_region's own comment above. node_locations
+  # pins actual nodes to the single zone var.gcp_zone regardless, so this doesn't change node count.
+  location            = local.is_attr_limit ? local.al_region : var.gcp_zone
+  node_locations      = local.is_attr_limit ? [var.gcp_zone] : null
+  min_master_version  = var.kubernetes_version
   network            = var.gcp_network_name
   subnetwork         = var.gcp_subnetwork_name
 
@@ -268,6 +272,23 @@ locals {
   # kept as a literal fixture, same as AKS's own port: EKS sets these natively, GKE has no equivalent,
   # so the "should have been dropped" checks pass vacuously -- not a workaround to clean up later, the
   # same thing AKS already did for the same reason.
+  #
+  # al_region: the region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter>
+  # zone-naming convention -- same derivation as the Go regionFromZone() helper in the test code.
+  # Experimental, attr_limit-only: this suite's cluster is regional (google_container_cluster.cwagent's
+  # `location` below), not zonal like every other suite here, specifically to get a real
+  # cloud.region value (the resourcedetection gcp provider is documented to set cloud.region only for
+  # regional GKE clusters, cloud.availability_zone only for zonal ones -- our zonal clusters elsewhere
+  # in this file are the likely reason cloud.region-dependent checks have been inconsistent) and to
+  # observe whether a regional cluster's replicated control plane changes
+  # TestControlPlaneSingleInstance's result. node_locations pins
+  # actual node placement to the single zone var.gcp_zone on the cluster and both extra node pools, so
+  # this doesn't 3x the node count per tier (GKE's default for a regional cluster with no
+  # node_locations override is one node per zone in the region, not one total). Scoped to attr_limit's
+  # own terraform state only, at the user's explicit direction -- not proposed for the shared cluster
+  # the other suites use.
+  al_region = replace(var.gcp_zone, "/-[a-z]$/", "")
+
   al_tier1_sentinels = { "helm.sh/chart" = "test-chart", "release" = "test-release" }
   al_tier2_sentinels = { "pod-template-generation" = "1" }
   al_tier3_sentinels = { "karpenter.sh/sentinel-known" = "v", "nvidia.com/sentinel-known" = "v" }
@@ -397,7 +418,9 @@ resource "google_container_node_pool" "attr_limit_mid" {
   count      = local.is_attr_limit ? 1 : 0
   name       = "attr-limit-mid"
   cluster    = google_container_cluster.cwagent.name
-  location   = var.gcp_zone
+  # Must match the (regional) cluster's own location; node_locations pins the actual node to one zone.
+  location        = local.al_region
+  node_locations  = [var.gcp_zone]
   node_count = 1
 
   node_config {
@@ -411,7 +434,9 @@ resource "google_container_node_pool" "attr_limit_high" {
   count      = local.is_attr_limit ? 1 : 0
   name       = "attr-limit-high"
   cluster    = google_container_cluster.cwagent.name
-  location   = var.gcp_zone
+  # Must match the (regional) cluster's own location; node_locations pins the actual node to one zone.
+  location        = local.al_region
+  node_locations  = [var.gcp_zone]
   node_count = 1
 
   node_config {
