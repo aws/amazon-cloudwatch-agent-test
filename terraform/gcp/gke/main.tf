@@ -11,9 +11,20 @@ module "common" {
 # GKE always serves the cluster's OIDC discovery document and projects service-account
 # tokens; there is no issuer opt-in flag to set.
 resource "google_container_cluster" "cwagent" {
-  name               = "cwa-gke-integ-${module.common.testing_id}"
-  location           = var.gcp_zone
-  min_master_version = var.kubernetes_version
+  name = "cwa-gke-integ-${module.common.testing_id}"
+  # standard only: regional (local.gcp_region, e.g. "us-east1"), not zonal. The resourcedetection gcp
+  # provider is documented to set cloud.region only for regional GKE clusters, cloud.availability_zone
+  # only for zonal ones -- confirmed directly from the agent's own resourcedetection log on a real run
+  # of the attr_limit suite (which made the identical zonal->regional change first; see
+  # terraform/gcp/gke's attr_limit locals on convert-gke-filters-attrlimit-to-helm). A regional
+  # cluster's control plane is also replicated across the region's zones, unlike a zonal cluster's
+  # single control plane -- worth re-checking TestControlPlaneSingleInstance's result here, since it
+  # was confirmed as exactly 1 instance on a zonal cluster and may not hold on a regional one.
+  # node_locations pins actual node placement to the single zone var.gcp_zone regardless, so this
+  # doesn't change node count.
+  location            = local.is_standard ? local.gcp_region : var.gcp_zone
+  node_locations      = local.is_standard ? [var.gcp_zone] : null
+  min_master_version  = var.kubernetes_version
   network            = var.gcp_network_name
   subnetwork         = var.gcp_subnetwork_name
 
@@ -195,6 +206,11 @@ locals {
   #   test_dir = ./test/gcp/gke          OTLP: default:otel agent plus a load generator
   #   test_dir = ./test/gcp/gke/standard OTel Container Insights checked in depth, with test workloads
   is_standard = var.test_dir == "./test/gcp/gke/standard"
+
+  # The region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter> zone-naming
+  # convention -- same derivation as the Go regionFromZone() helper in the test code. Used only to make
+  # the standard suite's cluster regional (see google_container_cluster.cwagent's own comment above).
+  gcp_region = replace(var.gcp_zone, "/-[a-z]$/", "")
 
   # Must match serviceName in test/gcp/gke/gke_test.go -- the test derives the expected log stream
   # and the trace query filter from it.
