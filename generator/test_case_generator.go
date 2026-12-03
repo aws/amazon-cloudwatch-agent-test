@@ -526,6 +526,8 @@ var testTypeToTestConfig = map[string][]testConfig{
 			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
 			ami:          "AL2023_x86_64_STANDARD",
 			k8sVersion:   "1.35",
+			// wip until it has a few clean runs against chart main.
+			wip: true,
 		},
 		{
 			testDir:      "./test/otel/ebs_csi",

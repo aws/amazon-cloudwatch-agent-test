@@ -44,6 +44,15 @@ const (
 func TestAgentCertificatesShareOneCA(t *testing.T) {
 	ctx := context.Background()
 	secrets := []string{agentCertSecret, agentServerCertSecret, agentClientCertSecret, agentTAClientCertSecret}
+	// agent.autoGenerateCert also signs every certificate with one CA, so check that cert-manager
+	// issued these Secrets and the chart did not fall back to its own certificates. The chart names
+	// each Certificate after its Secret.
+	for _, secret := range secrets {
+		s, err := kube.CoreV1().Secrets(namespace).Get(ctx, secret, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, secret, s.Annotations["cert-manager.io/certificate-name"],
+			"secret %s was not issued by cert-manager", secret)
+	}
 	for _, leaf := range secrets {
 		for _, trust := range secrets {
 			_, err := secretCert(ctx, t, leaf).Verify(x509.VerifyOptions{

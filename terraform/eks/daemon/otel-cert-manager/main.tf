@@ -58,7 +58,7 @@ resource "aws_eks_node_group" "this" {
 
 # EKS Node IAM Role
 resource "aws_iam_role" "node_role" {
-  name = "cwagent-certmgr-eks-Worker-Role-${module.common.testing_id}"
+  name = "cwagent-eks-Worker-Role-certmgr-${module.common.testing_id}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -87,7 +87,7 @@ resource "aws_iam_role_policy_attachment" "node_AmazonEC2ContainerRegistryReadOn
 # Pod Identity IAM Role. CloudWatchAgentServerPolicy is the policy customers
 # are told to use, and covers the Container Insights metrics exports.
 resource "aws_iam_role" "pod_identity_role" {
-  name = "cwagent-certmgr-pod-identity-${module.common.testing_id}"
+  name = "cwagent-eks-pod-identity-role-certmgr-${module.common.testing_id}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -208,12 +208,30 @@ resource "null_resource" "restart_pods" {
   provisioner "local-exec" {
     command = <<-EOT
       set -e
-      # The restart is for Pod Identity and the patched image. The pods need no
-      # restart for the certificates: the helm-charts cert-manager-enabled
-      # minikube scenario checks a plain install.
+      # The restart is for Pod Identity and the patched image. The pods do not
+      # need it for the certificates (the helm-charts cert-manager-enabled
+      # minikube scenario checks a plain install), but waiting for them first
+      # keeps a scrape before cert-manager fills a Secret out of the logs that
+      # TestNoCertificateErrorsInAgentLogs reads.
+      kubectl -n amazon-cloudwatch wait --for=condition=Ready certificate --all --timeout=300s
+      n=0
+      until kubectl -n amazon-cloudwatch get daemonset/cloudwatch-agent > /dev/null 2>&1; do
+        n=$((n + 1))
+        if [ $n -gt 30 ]; then
+          echo "the operator has not created daemonset/cloudwatch-agent after 5 minutes" >&2
+          kubectl -n amazon-cloudwatch get ds,pods,events 2>&1 || true
+          kubectl -n amazon-cloudwatch logs deployment/amazon-cloudwatch-observability-controller-manager --tail=200 2>&1 || true
+          exit 1
+        fi
+        sleep 10
+      done
       kubectl -n amazon-cloudwatch rollout restart daemonset/cloudwatch-agent
       kubectl -n amazon-cloudwatch rollout restart deployment/cloudwatch-agent-cluster-scraper 2>/dev/null || true
-      kubectl -n amazon-cloudwatch rollout status daemonset/cloudwatch-agent --timeout=120s
+      if ! kubectl -n amazon-cloudwatch rollout status daemonset/cloudwatch-agent --timeout=120s; then
+        kubectl -n amazon-cloudwatch get pods -o wide 2>&1 || true
+        kubectl -n amazon-cloudwatch logs ds/cloudwatch-agent --tail=50 --prefix 2>&1 || true
+        exit 1
+      fi
       kubectl -n amazon-cloudwatch rollout status deployment/cloudwatch-agent-cluster-scraper --timeout=120s 2>/dev/null || true
     EOT
   }
