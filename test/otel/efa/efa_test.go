@@ -271,9 +271,14 @@ func TestEFAUncorrelatedNoContainerName(t *testing.T) {
 	}
 }
 
-// TestEFANoServiceInstanceId validates that EFA metrics do NOT have
-// service.instance.id (EFA uses awsefareceiver, not Prometheus scrape).
-func TestEFANoServiceInstanceId(t *testing.T) {
+// TestEFAServiceInstanceId validates service.instance.id on EFA metrics. The
+// EFA receiver sets none, so the chart's service identity processor
+// (aws-observability/helm-charts#433, chart 8.0.0) sets
+// <namespace>.<pod>.<container> on results correlated to a container and
+// none on the others. The test pods carry no
+// resource.opentelemetry.io/service.instance.id annotation that would
+// override it.
+func TestEFAServiceInstanceId(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range efaMetricNamesList {
 		metricName := metricName
@@ -282,12 +287,22 @@ func TestEFANoServiceInstanceId(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available (no EFA nodes?)", metricName)
+			withContainer := 0
 			for _, r := range results {
-				_, has := r.Labels.Resource["service.instance.id"]
-				require.False(t, has,
-					"%s EFA metric should not have service.instance.id but got: %s (node: %s)",
-					metricName, r.Labels.Resource["service.instance.id"], r.Labels.Resource["k8s.node.name"])
+				res := r.Labels.Resource
+				got, has := res["service.instance.id"]
+				container, hasContainer := res["k8s.container.name"]
+				if !hasContainer {
+					require.False(t, has,
+						"%s result without k8s.container.name should not have service.instance.id but got: %s (node: %s)",
+						metricName, got, res["k8s.node.name"])
+					continue
+				}
+				withContainer++
+				want := strings.Join([]string{res["k8s.namespace.name"], res["k8s.pod.name"], container}, ".")
+				require.Equal(t, want, got, "%s service.instance.id (node: %s)", metricName, res["k8s.node.name"])
 			}
+			require.Positive(t, withContainer, "no %s result is correlated to a container", metricName)
 		})
 	}
 }
