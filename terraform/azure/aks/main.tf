@@ -461,7 +461,7 @@ resource "kubernetes_daemon_set_v1" "nvidia_toolkit_ready" {
         }
         init_container {
           name    = "create-marker"
-          image   = "busybox:stable"
+          image   = "busybox:1.36"
           command = ["sh", "-c", "mkdir -p /run/nvidia/validations && touch /run/nvidia/validations/toolkit-ready"]
           security_context {
             privileged = true
@@ -702,9 +702,11 @@ resource "kubernetes_deployment_v1" "gpu_burn" {
           operator = "Exists"
           effect   = "NoSchedule"
         }
+        # The image is pinned to the digest of the "latest" tag that the suite was tested with; the only other tag, 0.7,
+        # is a different image.
         container {
           name  = "gpu-burn"
-          image = "chrstnhntschl/gpu_burn:latest"
+          image = "chrstnhntschl/gpu_burn@sha256:6396d2536507925f7dc888837073067ce93aaee42a12a93a5ab6c2d8bf3f336c"
           args  = ["3600"]
           resources {
             limits = { "nvidia.com/gpu" = "1" }
