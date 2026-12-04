@@ -6,14 +6,18 @@ package otelmetrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newTestClient creates an OtelMetricsClient pointing at a test HTTP server.
@@ -29,6 +33,7 @@ func newTestClient(url string) *OtelMetricsClient {
 		region:         "us-west-2",
 		signingService: "aps",
 		maxRetries:     1,
+		slots:          make(chan struct{}, DefaultMaxConcurrency),
 	}
 }
 
@@ -118,81 +123,92 @@ func TestQueryCache_NonEmptyResultStored(t *testing.T) {
 	}
 }
 
-func TestQueryCache_ErrorResultStored(t *testing.T) {
-	// Server returns HTTP 500 to trigger an error.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+// flakyServer answers HTTP 500 while *failing is true, and one series otherwise. It counts the
+// series reads, not the count() queries that QueryComplete sends next to them.
+func flakyServer(t *testing.T, metric string) (srv *httptest.Server, failing *atomic.Bool, reads *atomic.Int32) {
+	failing, reads = &atomic.Bool{}, &atomic.Int32{}
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.FormValue("query"), "count(") {
+			reads.Add(1)
+		}
+		if failing.Load() {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, promqlResponseJSON([]map[string]string{{"__name__": metric, "host": "node-1"}}))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv, failing, reads
+}
 
-	client := newTestClient(srv.URL)
-	qc := NewQueryCache(client, "test-cluster")
+func TestQueryCache_FailedReadIsFetchedAgain(t *testing.T) {
+	ctx := context.Background()
+	for name, get := range map[string]func(*QueryCache) ([]MetricResult, error){
+		"Get":           func(qc *QueryCache) ([]MetricResult, error) { return qc.Get(ctx, "flaky_metric") },
+		"GetUnfiltered": func(qc *QueryCache) ([]MetricResult, error) { return qc.GetUnfiltered(ctx, "flaky_metric") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, failing, reads := flakyServer(t, "flaky_metric")
+			qc := NewQueryCache(newTestClient(srv.URL), "test-cluster")
 
-	_, err := qc.Get(context.Background(), "error_metric")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
+			failing.Store(true)
+			_, err := get(qc)
+			require.Error(t, err)
 
-	// Verify the error entry WAS stored in the cache.
-	qc.mu.RLock()
-	entry, cached := qc.filtered["error_metric"]
-	qc.mu.RUnlock()
-	if !cached {
-		t.Fatal("error result should be cached")
-	}
-	if entry.err == nil {
-		t.Fatal("cached entry should contain the error")
+			failing.Store(false)
+			results, err := get(qc)
+			require.NoError(t, err, "a failed read must not be cached")
+			assert.Len(t, results, 1)
+
+			results, err = get(qc)
+			require.NoError(t, err)
+			assert.Len(t, results, 1)
+			assert.Equal(t, int32(2), reads.Load(), "the good read is cached")
+		})
 	}
 }
 
-func TestQueryCache_WaiterGetsNilOnEmptyResult(t *testing.T) {
-	// Simulate the waiter path: register an inflight channel,
-	// close it without storing (empty result), verify waiter gets nil, nil.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, promqlResponseJSON(nil))
-	}))
-	defer srv.Close()
+func TestQueryCache_WaiterGetsTheFetchResult(t *testing.T) {
+	fetchErr := errors.New("throttled")
+	for name, entry := range map[string]cacheEntry{
+		"error": {err: fetchErr},
+		"empty": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The server fails the test if the waiter fetches by itself.
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("the waiter must not fetch: %s", r.URL)
+			}))
+			defer srv.Close()
+			qc := NewQueryCache(newTestClient(srv.URL), "test-cluster")
 
-	client := newTestClient(srv.URL)
-	qc := NewQueryCache(client, "test-cluster")
+			// Stand in for a running fetch. It stays registered, so the waiter finds it whenever it starts.
+			call := &inflightFetch{done: make(chan struct{})}
+			qc.mu.Lock()
+			qc.inflight["waiter_metric"] = call
+			qc.mu.Unlock()
 
-	ch := make(chan struct{})
-	qc.mu.Lock()
-	qc.inflight["waiter_metric"] = ch
-	qc.mu.Unlock()
+			type got struct {
+				results []MetricResult
+				err     error
+			}
+			waiter := make(chan got)
+			go func() {
+				r, err := qc.Get(context.Background(), "waiter_metric")
+				waiter <- got{r, err}
+			}()
 
-	var waiterResults []MetricResult
-	var waiterErr error
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-ch
-		qc.mu.RLock()
-		entry, ok := qc.filtered["waiter_metric"]
-		qc.mu.RUnlock()
-		if !ok {
-			waiterResults = nil
-			waiterErr = nil
-			return
-		}
-		waiterResults = entry.results
-		waiterErr = entry.err
-	}()
+			call.entry = entry // the fetch ends without storing anything
+			close(call.done)
 
-	// Simulate: fetcher got empty, did NOT store, cleans up inflight and closes ch.
-	qc.mu.Lock()
-	delete(qc.inflight, "waiter_metric")
-	qc.mu.Unlock()
-	close(ch)
-
-	wg.Wait()
-
-	if waiterResults != nil {
-		t.Fatalf("waiter expected nil results, got %v", waiterResults)
-	}
-	if waiterErr != nil {
-		t.Fatalf("waiter expected nil error, got %v", waiterErr)
+			g := <-waiter
+			assert.Nil(t, g.results)
+			assert.Equal(t, entry.err, g.err, "the waiter gets the fetch's error, not a silent empty result")
+			qc.mu.RLock()
+			_, cached := qc.filtered["waiter_metric"]
+			qc.mu.RUnlock()
+			assert.False(t, cached)
+		})
 	}
 }
 
@@ -218,31 +234,6 @@ func TestQueryCache_GetUnfiltered_EmptyNotStored(t *testing.T) {
 	qc.mu.RUnlock()
 	if cached {
 		t.Fatal("empty unfiltered result should not be cached")
-	}
-}
-
-func TestQueryCache_GetUnfiltered_ErrorStored(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	client := newTestClient(srv.URL)
-	qc := NewQueryCache(client, "test-cluster")
-
-	_, err := qc.GetUnfiltered(context.Background(), "error_unfiltered")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-
-	qc.mu.RLock()
-	entry, cached := qc.unfiltered["error_unfiltered"]
-	qc.mu.RUnlock()
-	if !cached {
-		t.Fatal("error unfiltered result should be cached")
-	}
-	if entry.err == nil {
-		t.Fatal("cached entry should contain the error")
 	}
 }
 
