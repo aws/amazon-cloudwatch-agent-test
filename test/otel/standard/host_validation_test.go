@@ -215,6 +215,26 @@ func TestCloudPlatformIsEKS(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// TestCloudPlatformIsAWSEKS — cloud.platform must be exactly "aws_eks" on the
+// per-node agent's series and the cluster-scraper's control-plane series.
+// "aws_ec2" means the EKS resource detector fell back to EC2 detection.
+// ---------------------------------------------------------------------------
+
+func TestCloudPlatformIsAWSEKS(t *testing.T) {
+	names := append(hostEnrichedMetricNames(), metricNames(controlPlaneMetrics)...)
+	for _, metricName := range names {
+		t.Run(metricName, func(t *testing.T) {
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.NotEmpty(t, results, "%s not available", metricName)
+			for _, r := range results {
+				require.Equal(t, "aws_eks", r.Labels.Resource["cloud.platform"], "%s cloud.platform", metricName)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
 // TestCloudResourceIdIsEKSArn — cloud.resource_id must be an EKS cluster ARN.
 // ---------------------------------------------------------------------------
 
