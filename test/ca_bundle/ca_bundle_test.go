@@ -39,6 +39,12 @@ const (
 	tmpDirectory         = "/tmp/"
 	runEMF               = "sudo bash resources/emf.sh"
 	logfile              = "/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log"
+
+	// targetWait bounds how long a case that expects the TLS error keeps the agent running until the error is
+	// logged. The metric path logs it only after its flush interval, the publish jitter and the SDK's retries:
+	// 23 s after the start in a run that passed, and not within the 30 s run in runs 43467856582 and 43951425838.
+	targetWait = 2 * time.Minute
+	targetPoll = 5 * time.Second
 )
 
 type input struct {
@@ -85,10 +91,14 @@ func TestBundle(t *testing.T) {
 			t.Logf("config file after localstack host replace %s", string(readFile(configFile)))
 			common.CopyFile(configFile, configOutputPath)
 			common.CopyFile(commonConfigFile, commonConfigOutputPath)
+			start := time.Now()
 			common.StartAgent(configOutputPath, true, false)
-			// this command will take 5 seconds time 12 = 1 minute
+			// emf.sh sends one EMF event every 5 seconds, 6 times: about 30 seconds.
 			common.RunCommand(runEMF)
-			log.Printf("Agent has been running for : %s", time.Minute)
+			if parameter.findTarget {
+				waitForTarget(t, logfile, targetWait, targetPoll)
+			}
+			log.Printf("Agent has been running for : %s", time.Since(start).Round(time.Second))
 			common.StopAgent()
 			output := common.ReadAgentLogfile(logfile)
 			containsTarget := outputLogContainsTarget(output)
@@ -96,6 +106,20 @@ func TestBundle(t *testing.T) {
 				t.Errorf("Find target is %t contains target is %t", parameter.findTarget, containsTarget)
 			}
 		})
+	}
+}
+
+// waitForTarget keeps the agent running until its log contains the TLS error, or until wait has passed. Only the
+// cases that expect the error wait: an error that is absent cannot be told apart from one not logged yet, so the
+// other cases keep a single read after the fixed run.
+func waitForTarget(t *testing.T, logfile string, wait, poll time.Duration) {
+	deadline := time.Now().Add(wait)
+	for !strings.Contains(common.ReadAgentLogfile(logfile), targetString) {
+		if time.Now().After(deadline) {
+			t.Logf("no %q in the agent log after waiting %s", targetString, wait)
+			return
+		}
+		time.Sleep(poll)
 	}
 }
 
