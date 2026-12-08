@@ -269,6 +269,10 @@ resource "null_resource" "restart_pods" {
 #              workload attributes. A regression guard against a k8s.pod.ip
 #              pod association (amazon-cloudwatch-agent #2393)
 #
+# TestDeploymentNameShortHash in test/otel/otlp/deployment_name_test.go also
+# creates and deletes a sender Deployment, otlp-e2e-shorthash, that uses the
+# same ConfigMap.
+#
 # The senders start after the agents restart, so that the first records are
 # not sent to an agent that is going away.
 
