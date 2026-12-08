@@ -493,11 +493,12 @@ var testTypeToTestConfig = map[string][]testConfig{
 			k8sVersion:   "1.35",
 		},
 		{
-			testDir:      "./test/otel/standard",
-			terraformDir: "terraform/eks/daemon/otel",
-			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
-			ami:          "AL2023_x86_64_STANDARD",
-			k8sVersion:   "1.35",
+			testDir:         "./test/otel/standard",
+			terraformDir:    "terraform/eks/daemon/otel",
+			targets:         map[string]map[string]struct{}{"arc": {"amd64": {}}},
+			ami:             "AL2023_x86_64_STANDARD",
+			k8sVersion:      "1.35",
+			helmChartBranch: "release-8.0.0",
 		},
 		{
 			testDir:      "./test/otel/attr_limit",
