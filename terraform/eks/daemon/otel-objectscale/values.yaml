@@ -65,6 +65,13 @@ agent:
                 values: [kwok]
 agents:
   - name: cloudwatch-agent
+    resources:
+      requests:
+        memory: 64Mi
+        cpu: 250m
+      limits:
+        memory: 64Mi
+        cpu: 500m
   - name: cloudwatch-agent-cluster-scraper
     mode: deployment
     config: "default"
