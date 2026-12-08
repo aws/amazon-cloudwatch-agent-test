@@ -60,9 +60,6 @@ agent:
               - key: eks.amazonaws.com/compute-type
                 operator: NotIn
                 values: [fargate]
-              - key: type
-                operator: NotIn
-                values: [kwok]
 agents:
   - name: cloudwatch-agent
   - name: cloudwatch-agent-cluster-scraper
@@ -76,9 +73,6 @@ agents:
                 - key: eks.amazonaws.com/compute-type
                   operator: NotIn
                   values: [fargate]
-                - key: type
-                  operator: NotIn
-                  values: [kwok]
                 - key: perf-role
                   operator: In
                   values: [agents]
@@ -92,9 +86,6 @@ kubeStateMetrics:
               - key: eks.amazonaws.com/compute-type
                 operator: NotIn
                 values: [fargate]
-              - key: type
-                operator: NotIn
-                values: [kwok]
               - key: perf-role
                 operator: In
                 values: [agents]
@@ -108,6 +99,3 @@ nodeExporter:
               - key: eks.amazonaws.com/compute-type
                 operator: NotIn
                 values: [fargate]
-              - key: type
-                operator: NotIn
-                values: [kwok]
