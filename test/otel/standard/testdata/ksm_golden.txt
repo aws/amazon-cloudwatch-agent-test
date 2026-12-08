@@ -1,0 +1,40 @@
+# kube-state-metrics v2.20.0 default collectors, one sentinel family per
+# collector. KSM lists each resource as a whole, so if it cannot list a
+# resource, every family of that collector is gone; one sentinel catches it.
+# Format: "<collector> <metric>". A leading "?" marks a collector whose
+# objects may not exist on the test cluster (or that KSM cannot list with
+# the chart today); it is logged when absent, not failed.
+# Regenerate on a chart KSM image bump from the KSM source at that tag
+# (pkg/options/resource.go DefaultResources, internal/store/<collector>.go).
+?certificatesigningrequest kube_certificatesigningrequest_created
+configmap kube_configmap_created
+cronjob kube_cronjob_created
+daemonset kube_daemonset_created
+deployment kube_deployment_created
+endpointslice kube_endpointslice_created
+?horizontalpodautoscaler kube_horizontalpodautoscaler_created
+?ingress kube_ingress_created
+job kube_job_created
+lease kube_lease_renew_time
+?limitrange kube_limitrange_created
+?mutatingadmissionpolicy kube_mutatingadmissionpolicy_created
+?mutatingadmissionpolicybinding kube_mutatingadmissionpolicybinding_created
+mutatingwebhookconfiguration kube_mutatingwebhookconfiguration_created
+namespace kube_namespace_created
+?networkpolicy kube_networkpolicy_created
+node kube_node_created
+?persistentvolume kube_persistentvolume_created
+?persistentvolumeclaim kube_persistentvolumeclaim_created
+?poddisruptionbudget kube_poddisruptionbudget_created
+pod kube_pod_created
+replicaset kube_replicaset_created
+?replicationcontroller kube_replicationcontroller_created
+?resourcequota kube_resourcequota_created
+secret kube_secret_created
+service kube_service_created
+statefulset kube_statefulset_created
+?storageclass kube_storageclass_created
+?validatingadmissionpolicy kube_validatingadmissionpolicy_created
+?validatingadmissionpolicybinding kube_validatingadmissionpolicybinding_created
+validatingwebhookconfiguration kube_validatingwebhookconfiguration_created
+?volumeattachment kube_volumeattachment_created
