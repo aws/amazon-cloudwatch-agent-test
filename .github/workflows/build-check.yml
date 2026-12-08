@@ -39,3 +39,6 @@ jobs:
       - name: Generator unit tests
         if: runner.os == 'Linux'
         run: go test ./generator/
+      - name: OTel load and scale helper unit tests
+        if: runner.os == 'Linux'
+        run: go test -race ./util/otelmetrics/ ./test/otel/objectscale/

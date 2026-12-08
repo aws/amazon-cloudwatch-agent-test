@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
 
 // TestTargetAllocatorHealthyOnZeroStepInstall is a smoke test: on a cluster
@@ -58,7 +60,7 @@ func TestTargetAllocatorHealthyOnZeroStepInstall(t *testing.T) {
 	}
 
 	// Informational: on a freshly provisioned cluster this should be 0.
-	t.Logf("Target Allocator lifetime container restarts: %d (expected 0 on a fresh harness cluster)", totalRestarts(pods))
+	t.Logf("Target Allocator lifetime container restarts: %d (expected 0 on a fresh harness cluster)", otelmetrics.TotalRestarts(pods))
 }
 
 // TestTargetAllocatorDiscoversMonitors confirms that with the operator-created
