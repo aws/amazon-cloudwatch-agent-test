@@ -552,27 +552,19 @@ resource "aws_eks_pod_identity_association" "cloudwatch_agent" {
   role_arn        = aws_iam_role.pod_identity_role.arn
 }
 
-# --- Patch agent image (both DaemonSet and cluster-scraper) ---
+# --- Patch agent image on every agent custom resource ---
 
-resource "null_resource" "update_image" {
-  depends_on = [helm_release.aws_observability, null_resource.kubectl]
-  triggers   = { timestamp = timestamp() }
-  provisioner "local-exec" {
-    command = <<-EOT
-      sleep 30
-      kubectl -n amazon-cloudwatch patch AmazonCloudWatchAgent cloudwatch-agent --type='json' \
-        -p='[{"op": "replace", "path": "/spec/image", "value": "${var.cwagent_image_repo}:${var.cwagent_image_tag}"}]'
-      kubectl -n amazon-cloudwatch patch AmazonCloudWatchAgent cloudwatch-agent-cluster-scraper --type='json' \
-        -p='[{"op": "replace", "path": "/spec/image", "value": "${var.cwagent_image_repo}:${var.cwagent_image_tag}"}]' 2>/dev/null || true
-      sleep 10
-    EOT
-  }
+module "agent_image" {
+  source                  = "../../modules/agent_image"
+  image                   = "${var.cwagent_image_repo}:${var.cwagent_image_tag}"
+  use_chart_default_image = var.use_chart_default_image
+  depends_on              = [helm_release.aws_observability, null_resource.kubectl]
 }
 
 # --- Restart pods to pick up Pod Identity + new image ---
 
 resource "null_resource" "restart_pods" {
-  depends_on = [aws_eks_pod_identity_association.cloudwatch_agent, null_resource.update_image]
+  depends_on = [aws_eks_pod_identity_association.cloudwatch_agent, module.agent_image]
   triggers   = { timestamp = timestamp() }
   provisioner "local-exec" {
     command = <<-EOT

@@ -41,6 +41,9 @@ type matrixRow struct {
 	MaxAttempts         int    `json:"max_attempts"`
 	SELinuxBranch       string `json:"selinux_branch"`
 	WIP                 bool   `json:"wip,omitempty"` // Work In Progress - failures won't block CI
+	// HelmChartBranch is the helm-charts branch this entry installs, unless the
+	// workflow's helm_chart_branch input overrides it.
+	HelmChartBranch string `json:"helmChartBranch,omitempty"`
 }
 
 type testConfig struct {
@@ -66,6 +69,10 @@ type testConfig struct {
 	excludedTests string
 	// wip marks test as Work In Progress - failures won't block CI
 	wip bool
+	// helmChartBranch pins the helm-charts branch for this entry. Empty means the
+	// workflow's default (the latest release-* branch). The workflow's
+	// helm_chart_branch input takes precedence over it.
+	helmChartBranch string
 }
 
 const (
@@ -849,14 +856,15 @@ func genMatrix(testType string, testConfigs []testConfig, ami []string, override
 			}
 
 			row := matrixRow{
-				TestName:      generateTestName(testType, testConfig.testDir),
-				SELinuxBranch: testConfig.selinuxBranch,
-				TestDir:       testConfig.testDir,
-				TestType:      testType,
-				TerraformDir:  testConfig.terraformDir,
-				MaxAttempts:   testConfig.maxAttempts,
-				ExcludedTests: testConfig.excludedTests,
-				WIP:           testConfig.wip,
+				TestName:        generateTestName(testType, testConfig.testDir),
+				SELinuxBranch:   testConfig.selinuxBranch,
+				TestDir:         testConfig.testDir,
+				TestType:        testType,
+				TerraformDir:    testConfig.terraformDir,
+				MaxAttempts:     testConfig.maxAttempts,
+				ExcludedTests:   testConfig.excludedTests,
+				WIP:             testConfig.wip,
+				HelmChartBranch: testConfig.helmChartBranch,
 			}
 			err = mapstructure.Decode(test, &row)
 			if err != nil {
