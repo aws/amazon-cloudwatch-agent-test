@@ -37,7 +37,10 @@ manager:
           - matchExpressions:
               - key: perf-role
                 operator: In
-                values: [tools]
+                values: [measured]
+  tolerations:
+    - key: perf-role
+      operator: Exists
 
 otelContainerInsights:
   enabled: true

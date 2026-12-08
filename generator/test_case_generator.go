@@ -681,7 +681,7 @@ var testTypeToTestConfig = map[string][]testConfig{
 			instanceType: "m6i.large",
 			ami:          "AL2023_x86_64_STANDARD",
 			k8sVersion:   "1.35",
-			wip:          true,
+			wip:          false,
 		},
 		{
 			testDir:      "./test/otel/performance",
