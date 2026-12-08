@@ -170,14 +170,3 @@ func targetAllocatorPods(t *testing.T, clientset *kubernetes.Clientset) []corev1
 	}
 	return list.Items
 }
-
-// totalRestarts sums container restart counts across the given pods.
-func totalRestarts(pods []corev1.Pod) int32 {
-	var total int32
-	for _, p := range pods {
-		for _, cs := range p.Status.ContainerStatuses {
-			total += cs.RestartCount
-		}
-	}
-	return total
-}

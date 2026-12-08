@@ -672,6 +672,18 @@ var testTypeToTestConfig = map[string][]testConfig{
 			wip:          true,
 		},
 		{
+			// Kubernetes object scale: three real nodes plus kwok fake nodes, with
+			// control-plane audit logging. The node group instance type is fixed
+			// in the Terraform module. wip until its checks are calibrated.
+			testDir:      "./test/otel/objectscale",
+			terraformDir: "terraform/eks/daemon/otel-objectscale",
+			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
+			instanceType: "m6i.large",
+			ami:          "AL2023_x86_64_STANDARD",
+			k8sVersion:   "1.35",
+			wip:          true,
+		},
+		{
 			testDir:      "./test/otel/performance",
 			terraformDir: "terraform/eks/daemon/otel-performance",
 			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
