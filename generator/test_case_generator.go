@@ -676,6 +676,21 @@ var testTypeToTestConfig = map[string][]testConfig{
 	"eks_deployment": {
 		{testDir: "./test/metric_value_benchmark"},
 	},
+	"aks": {
+		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks"},
+		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks"},
+		// Ports of the EKS test/otel/standard checks.
+		{testDir: "./test/azure/aks/standard", terraformDir: "terraform/azure/aks"},
+		// The chart's otelFilters (namespaces, labels, metric names) on 2 nodes; port of test/otel/filters.
+		{testDir: "./test/azure/aks/filters", terraformDir: "terraform/azure/aks"},
+		// The attribute-limit processor on 3 nodes with many labels; port of test/otel/attr_limit.
+		{testDir: "./test/azure/aks/attr_limit", terraformDir: "terraform/azure/aks"},
+		// GPU suites need T4 (NCASv3_T4) quota in the CI region (4 vCPUs for gpu, 8 for gpudriver; tested in
+		// westus) and a chart with the AKS DCGM exporter support (aws-observability/helm-charts#387). wip until
+		// the quota is confirmed in the CI subscription and that chart change is released.
+		{testDir: "./test/azure/aks/gpu", terraformDir: "terraform/azure/aks", wip: true},
+		{testDir: "./test/azure/aks/gpudriver", terraformDir: "terraform/azure/aks", wip: true},
+	},
 }
 
 var testTypeToTestConfigE2E = map[string][]testConfig{
