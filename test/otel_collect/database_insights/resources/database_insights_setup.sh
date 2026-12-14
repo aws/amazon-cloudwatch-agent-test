@@ -19,9 +19,18 @@ if type -P yum >/dev/null 2>&1; then
             sudo dnf module enable postgresql:"$PG_STREAM" -y 2>/dev/null || true
             sudo dnf clean metadata 2>/dev/null || true
         fi
-        PG_SERVER_PKG=$(sudo yum list available 'postgresql*-server' 2>/dev/null | awk '/postgresql[0-9]+-server/ {print $1}' | sort -V | tail -1)
-        if [[ -z "$PG_SERVER_PKG" ]]; then
-            PG_SERVER_PKG=$(sudo yum list available 'postgresql-server' 2>/dev/null | awk '/postgresql-server/ {print $1}')
+        # Pin to 18 on AL2023: pg_store_plans does not build against PostgreSQL 19 yet (database_insights_plans).
+        if grep -q '^ID="amzn"' /etc/os-release && grep -q '^VERSION_ID="2023"' /etc/os-release; then
+            PG_SERVER_PKG=$(sudo yum list available 'postgresql18-server' 2>/dev/null | awk '/postgresql18-server/ {print $1}' | sort -V | tail -1)
+            if [[ -z "$PG_SERVER_PKG" ]]; then
+                echo "ERROR: postgresql18-server is not available on Amazon Linux 2023"
+                exit 1
+            fi
+        else
+            PG_SERVER_PKG=$(sudo yum list available 'postgresql*-server' 2>/dev/null | awk '/postgresql[0-9]+-server/ {print $1}' | sort -V | tail -1)
+            if [[ -z "$PG_SERVER_PKG" ]]; then
+                PG_SERVER_PKG=$(sudo yum list available 'postgresql-server' 2>/dev/null | awk '/postgresql-server/ {print $1}')
+            fi
         fi
         if [[ -z "$PG_SERVER_PKG" ]]; then
             echo "ERROR: No postgresql*-server package found in available repositories"
