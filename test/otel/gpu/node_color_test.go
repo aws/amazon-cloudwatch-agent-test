@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 // Node-color tests validate that the custom node-color label applied by the
-// GPU cluster's terraform (green on g4dn.xlarge + g4dn.12xlarge) propagates
+// GPU cluster's terraform (green on every GPU node group) propagates
 // to DaemonSet-enriched metrics.
 //
 // Ports the monorepo TestCustomNodeLabels/has_green subtest.
@@ -35,7 +35,7 @@ func TestDCGMHasGreenNodeColor(t *testing.T) {
 			promql := fmt.Sprintf(
 				`%s{"@resource.k8s.cluster.name"="%s","@resource.%s"="green"}`,
 				metricName, escaped, nodeColorLabel)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s with node-color=green filter", metricName)
 			require.True(t, len(results) > 0,
 				"%s: no results from GPU nodes (expected node-color=green)", metricName)
