@@ -21,6 +21,12 @@ variable "cwagent_image_tag" {
   default = "latest"
 }
 
+variable "use_chart_default_image" {
+  description = "Run the chart's default agent image instead of cwagent_image_repo:cwagent_image_tag."
+  type        = bool
+  default     = false
+}
+
 variable "helm_chart_branch" {
   type    = string
   default = "main"

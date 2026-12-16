@@ -20,6 +20,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
 
 // Fixture in resources/selector-workload.yaml. The harness sets both monitor selectors to
@@ -139,7 +141,7 @@ func TestMonitorSelectorFiltersMonitors(t *testing.T) {
 
 	pods := targetAllocatorPods(t, k8sClientset(t))
 	require.NotEmpty(t, pods)
-	assert.Zerof(t, totalRestarts(pods), "per-node Target Allocator restarted with the selector set")
+	assert.Zerof(t, otelmetrics.TotalRestarts(pods), "per-node Target Allocator restarted with the selector set")
 }
 
 // TestMonitorSelectorWebhookRejectsInvalid checks that the operator's admission webhook

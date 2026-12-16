@@ -1,0 +1,113 @@
+# Chart values for the object-scale job. clusterName and region are set by
+# main.tf.
+#
+# Placement (nodes are labelled perf-role and, except the tools node, tainted
+# with it):
+#   perf-role=measured  the node agent under measurement, and node-level
+#                       DaemonSets only
+#   perf-role=agents    the measured cluster-level agents: cluster scraper,
+#                       both Target Allocators, kube-state-metrics
+#   perf-role=tools     the operator and test tooling (kwok controller)
+# The chart's default tolerations (tolerate every taint) are kept, as
+# customers have them, so node affinity alone keeps each workload on its
+# node. The node agent, cluster scraper, kube-state-metrics and node-exporter
+# exclude kwok nodes (type=kwok) in the same node selector term as the
+# Fargate exclusion, because separate terms are ORed. The GPU and Neuron
+# exporters already require GPU or Neuron instance types, which kwok nodes do
+# not have. The Target Allocators have no placement values; main.tf patches
+# them on the AmazonCloudWatchAgent resources.
+
+# Off: Application Signals and legacy Container Insights read every pod in the
+# cluster from the node agent by design. Fluent Bit and automatic monitoring
+# would change the fixture pods.
+applicationSignals:
+  enabled: false
+containerInsights:
+  enabled: false
+containerLogs:
+  enabled: false
+manager:
+  applicationSignals:
+    autoMonitor:
+      monitorAllServices: false
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: perf-role
+                operator: In
+                values: [tools]
+
+otelContainerInsights:
+  enabled: true
+otlp:
+  enabled: true
+otelPrometheusMonitor:
+  enabled: true
+otelFilters:
+  # The fixture's namespaces: the agents still read and process the fixture
+  # objects, but do not export their series.
+  namespaces:
+    exclude: ["fx-*"]
+
+agent:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: [fargate]
+              - key: type
+                operator: NotIn
+                values: [kwok]
+agents:
+  - name: cloudwatch-agent
+  - name: cloudwatch-agent-cluster-scraper
+    mode: deployment
+    config: "default"
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: eks.amazonaws.com/compute-type
+                  operator: NotIn
+                  values: [fargate]
+                - key: type
+                  operator: NotIn
+                  values: [kwok]
+                - key: perf-role
+                  operator: In
+                  values: [agents]
+
+kubeStateMetrics:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: [fargate]
+              - key: type
+                operator: NotIn
+                values: [kwok]
+              - key: perf-role
+                operator: In
+                values: [agents]
+
+nodeExporter:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: [fargate]
+              - key: type
+                operator: NotIn
+                values: [kwok]
