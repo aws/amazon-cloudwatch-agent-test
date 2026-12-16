@@ -36,15 +36,23 @@ const (
 	otlpEndpoint  = "http://127.0.0.1:4318"
 	otlpLogGroup  = "/aws/cwagent"
 	otlpGRPCAddr  = "127.0.0.1:4317"
+	otlpHTTPAddr  = "127.0.0.1:4318"
 	traceTestType = "otel_collect_otlp_traces"
 	// spansLogGroup is where V2 OTLP traces land (CloudWatch Logs destination).
 	spansLogGroup = "aws/spans"
+	burstPrefix   = "otel_collect"
 )
 
 type OtlpCollectTestRunner struct {
 	test_runner.BaseTestRunner
 	env       *environment.MetaData
 	startedAt time.Time
+	// burst fields are written by sendBursts and read after burstDone closes.
+	burstDone       chan struct{}
+	burstMarker     string
+	logsBurstStream string
+	logsAccepted    int
+	spansAccepted   int
 }
 
 var _ test_runner.ITestRunner = (*OtlpCollectTestRunner)(nil)
@@ -69,6 +77,9 @@ func (t *OtlpCollectTestRunner) Validate() status.TestGroupResult {
 
 	// Logs
 	results = append(results, t.validateLogs())
+
+	// More than 10,000 log records and spans within one batch window.
+	results = append(results, t.validateBursts()...)
 
 	return status.TestGroupResult{Name: t.GetTestName(), TestResults: results}
 }
@@ -136,7 +147,35 @@ func (t *OtlpCollectTestRunner) SetupAfterAgentRun() error {
 	}()
 	go t.generateTraces()
 	go t.sendTestLogs()
+	t.burstDone = make(chan struct{})
+	go t.sendBursts()
 	return nil
+}
+
+// sendBursts sends BurstSize log records and BurstSize spans within a few
+// seconds, so the agent's logs and traces batches reach their maximum size
+// inside one batch window and every export request is as large as the agent
+// makes it.
+func (t *OtlpCollectTestRunner) sendBursts() {
+	defer close(t.burstDone)
+	t.burstMarker = otlpvalidation.BurstMarker(burstPrefix, t.env.InstanceId)
+	t.logsBurstStream = "burst-" + t.env.InstanceId
+	if err := common.WaitForTCPPort(otlpHTTPAddr, 2*time.Minute); err != nil {
+		log.Printf("sendBursts: HTTP port not ready, skipping: %v", err)
+		return
+	}
+	service := "otel-collect-otlp-burst"
+	t.logsAccepted = otlpvalidation.SendLogsBurst(otlpEndpoint, service, otlpLogGroup, t.logsBurstStream, t.burstMarker)
+	t.spansAccepted = otlpvalidation.SendSpansBurst(otlpEndpoint, service, t.burstMarker)
+}
+
+// validateBursts checks that every record and span of the bursts arrived.
+func (t *OtlpCollectTestRunner) validateBursts() []status.TestResult {
+	<-t.burstDone
+	return []status.TestResult{
+		otlpvalidation.ValidateBurstDelivered("OTLP_LogsBurst", otlpLogGroup, t.burstMarker, t.logsAccepted, t.startedAt),
+		otlpvalidation.ValidateBurstDelivered("OTLP_TracesBurst", spansLogGroup, t.burstMarker, t.spansAccepted, t.startedAt),
+	}
 }
 
 // generateTraces waits for gRPC port 4317, then streams traces to the agent.
