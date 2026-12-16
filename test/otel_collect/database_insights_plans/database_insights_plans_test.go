@@ -713,12 +713,16 @@ func preloadAndRestartPostgres() error {
 	return runScript(ctx, "resources/database_insights_plans_preload.sh", restartTimeout)
 }
 
+// pgMajor is the PostgreSQL major the setup installs on Amazon Linux 2023, the newest pg_store_plans builds against.
+const pgMajor = "18"
+
 // runScript runs a bash script, logging its combined output, and returns a wrapped
 // error. ctx owns the deadline; a deadline hit is reported with the timeout it was
 // given. WaitDelay lets Wait return shortly after a kill even if orphaned sudo
 // children keep the output pipe open.
 func runScript(ctx context.Context, script string, timeout time.Duration) error {
 	cmd := exec.CommandContext(ctx, "bash", script)
+	cmd.Env = append(os.Environ(), "DBI_PG_MAJOR="+pgMajor)
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
 	log.Printf("%s output:\n%s", script, string(out))

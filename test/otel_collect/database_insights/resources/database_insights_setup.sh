@@ -19,11 +19,12 @@ if type -P yum >/dev/null 2>&1; then
             sudo dnf module enable postgresql:"$PG_STREAM" -y 2>/dev/null || true
             sudo dnf clean metadata 2>/dev/null || true
         fi
-        # Pin to 18 on AL2023: pg_store_plans does not build against PostgreSQL 19 yet (database_insights_plans).
-        if grep -q '^ID="amzn"' /etc/os-release && grep -q '^VERSION_ID="2023"' /etc/os-release; then
-            PG_SERVER_PKG=$(sudo yum list available 'postgresql18-server' 2>/dev/null | awk '/postgresql18-server/ {print $1}' | sort -V | tail -1)
-            if [[ -z "$PG_SERVER_PKG" ]]; then
-                echo "ERROR: postgresql18-server is not available on Amazon Linux 2023"
+        # DBI_PG_MAJOR pins the PostgreSQL major on Amazon Linux 2023 (set by database_insights_plans:
+        # pg_store_plans does not build against 19). Remove once a pg_store_plans release supports 19.
+        if [[ -n "${DBI_PG_MAJOR:-}" ]] && grep -q '^ID="amzn"' /etc/os-release && grep -q '^VERSION_ID="2023"' /etc/os-release; then
+            echo "Installing packages: postgresql${DBI_PG_MAJOR}-server postgresql${DBI_PG_MAJOR}-contrib"
+            if ! sudo yum install -y "postgresql${DBI_PG_MAJOR}-server" "postgresql${DBI_PG_MAJOR}-contrib"; then
+                echo "ERROR: postgresql${DBI_PG_MAJOR}-server is not available on Amazon Linux 2023"
                 exit 1
             fi
         else
@@ -31,14 +32,14 @@ if type -P yum >/dev/null 2>&1; then
             if [[ -z "$PG_SERVER_PKG" ]]; then
                 PG_SERVER_PKG=$(sudo yum list available 'postgresql-server' 2>/dev/null | awk '/postgresql-server/ {print $1}')
             fi
+            if [[ -z "$PG_SERVER_PKG" ]]; then
+                echo "ERROR: No postgresql*-server package found in available repositories"
+                exit 1
+            fi
+            PG_CONTRIB_PKG=$(echo "$PG_SERVER_PKG" | sed 's/-server/-contrib/')
+            echo "Installing packages: $PG_SERVER_PKG $PG_CONTRIB_PKG"
+            sudo yum install -y "$PG_SERVER_PKG" "$PG_CONTRIB_PKG"
         fi
-        if [[ -z "$PG_SERVER_PKG" ]]; then
-            echo "ERROR: No postgresql*-server package found in available repositories"
-            exit 1
-        fi
-        PG_CONTRIB_PKG=$(echo "$PG_SERVER_PKG" | sed 's/-server/-contrib/')
-        echo "Installing packages: $PG_SERVER_PKG $PG_CONTRIB_PKG"
-        sudo yum install -y "$PG_SERVER_PKG" "$PG_CONTRIB_PKG"
     fi
     sudo postgresql-setup --initdb 2>/dev/null || sudo postgresql-setup initdb
     PG_DATA="/var/lib/pgsql/data"
