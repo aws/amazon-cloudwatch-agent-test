@@ -13,9 +13,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
@@ -544,7 +541,7 @@ func TestKSM_PodBucket_NginxDeploymentName(t *testing.T) {
 			ctx := context.Background()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"nginx-test.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(ctx, promql)
+			results, err := client.QueryComplete(ctx, promql)
 			require.NoError(t, err, "querying %s for nginx-test", metricName)
 			require.True(t, len(results) > 0, "No %s results from nginx-test pods", metricName)
 			for _, r := range results {
@@ -643,7 +640,7 @@ func TestKSM_PodBucket_StatefulSetPodName(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"ksm-test-statefulset.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s for ksm-test-statefulset", metricName)
 			require.True(t, len(results) > 0, "No %s results from ksm-test-statefulset pods", metricName)
 			for _, r := range results {
@@ -665,7 +662,7 @@ func TestKSM_PodBucket_JobPodName(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"ksm-test-job.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s for ksm-test-job", metricName)
 			require.True(t, len(results) > 0, "No %s results from ksm-test-job pods", metricName)
 			for _, r := range results {
@@ -687,7 +684,7 @@ func TestKSM_PodBucket_CronJobPodName(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"ksm-test-cronjob.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s for ksm-test-cronjob", metricName)
 			if len(results) == 0 {
 				t.Skipf("No %s results from ksm-test-cronjob pods (may have been cleaned up)", metricName)
@@ -714,7 +711,7 @@ func TestKSM_PodBucket_ReplicaSetPodName(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"ksm-test-replicaset.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s for ksm-test-replicaset", metricName)
 			require.True(t, len(results) > 0, "No %s results from ksm-test-replicaset pods", metricName)
 			for _, r := range results {
@@ -1008,7 +1005,7 @@ func TestKSM_ContainerBucket_NginxDeploymentName(t *testing.T) {
 			ctx := context.Background()
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"nginx-test.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(ctx, promql)
+			results, err := client.QueryComplete(ctx, promql)
 			require.NoError(t, err, "querying %s for nginx-test", metricName)
 			require.True(t, len(results) > 0, "No %s results from nginx-test pods", metricName)
 			for _, r := range results {
@@ -1571,18 +1568,8 @@ func TestKSM_LeaseExistence(t *testing.T) {
 	t.Parallel()
 	gt := getGroundTruth(t)
 
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, nil)
-	restConfig, err := kubeConfig.ClientConfig()
-	if err != nil {
-		restConfig, err = rest.InClusterConfig()
-		require.NoError(t, err, "no kubeconfig or in-cluster config")
-	}
-	clientset, err := kubernetes.NewForConfig(restConfig)
-	require.NoError(t, err, "creating K8s clientset")
-
 	ctx := context.Background()
-	leases, err := clientset.CoordinationV1().Leases("amazon-cloudwatch").List(ctx, metav1.ListOptions{})
+	leases, err := k8sClientset(t).CoordinationV1().Leases("amazon-cloudwatch").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err, "listing Leases")
 
 	leaseByNode := make(map[string]bool)
