@@ -216,6 +216,42 @@ func TestNamespaceFilterLogs(t *testing.T) {
 	}
 }
 
+// TestApplicationLogFileMetadata checks the Kubernetes metadata that the
+// application log receiver takes from the container log file path
+// (/var/log/containers/<pod>_<namespace>_<container>-<id>.log) on every node:
+// k8s.pod.name, k8s.namespace.name and k8s.container.name. Each logger writes
+// its namespace into the log line, so a namespace taken from the wrong part of
+// the path does not match the body. k8sattributes finds the pod by name and
+// namespace, so k8s.pod.uid and k8s.deployment.name show that the pod name
+// names the pod that wrote the line.
+func TestApplicationLogFileMetadata(t *testing.T) {
+	for _, ns := range keptNamespaces {
+		records := eventually(t, "application logs from "+ns+" on every node", func() ([]logRecord, error) {
+			records, err := markerLogs("application")
+			if err != nil {
+				return nil, err
+			}
+			records = byNamespace(records, ns)
+			if !fromEveryNode(records) {
+				return nil, nil
+			}
+			return records, nil
+		})
+		pods := map[string]bool{}
+		for _, r := range records {
+			res := r.resource()
+			assert.Equal(t, logMarker+" "+ns, strings.TrimSpace(r.Body), "body of a record with k8s.namespace.name %s", ns)
+			assert.Equal(t, "logger", res["k8s.container.name"], "k8s.container.name in %s", ns)
+			assert.True(t, strings.HasPrefix(res["k8s.pod.name"], "filters-e2e-"), "k8s.pod.name %q in %s", res["k8s.pod.name"], ns)
+			assert.NotEmpty(t, res["k8s.pod.uid"], "k8s.pod.uid of pod %s in %s", res["k8s.pod.name"], ns)
+			assert.Equal(t, "filters-e2e", res["k8s.deployment.name"], "k8s.deployment.name of pod %s in %s", res["k8s.pod.name"], ns)
+			pods[res["k8s.pod.name"]] = true
+		}
+		// One pod per node, each with its own log file.
+		assert.Len(t, pods, len(nodes), "pods with application logs in %s: %v", ns, pods)
+	}
+}
+
 func TestLabelFilterMetrics(t *testing.T) {
 	// One metric from each pipeline that reports in this cluster: cAdvisor,
 	// kubelet stats and node exporter on the node agents, and
