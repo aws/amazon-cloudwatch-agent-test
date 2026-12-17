@@ -3,8 +3,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT
 
-// Path tests validate the managed-GPU path: AKS marks the node for host DCGM, the chart's
-// dcgm-exporter pod is kept off it (dcgmExporter.affinityAKS), so every GPU is reported exactly once.
+// Path tests validate the managed-GPU pool: AKS marks the node for host DCGM and labels it as an NVIDIA
+// accelerator node, the chart's dcgm-exporter pod runs on it next to AKS's host exporter, every GPU is
+// reported once, and each profiling field comes from exactly one of the two.
 
 package gpu
 
@@ -29,6 +30,7 @@ const (
 	dcgmExporterLabel  = "app.kubernetes.io/component"
 	dcgmExporterValue  = "dcgm-exporter"
 	managedDCGMLabel   = "kubernetes.azure.com/dcgm-exporter"
+	acceleratorLabel   = "kubernetes.azure.com/accelerator"
 	agentPoolLabel     = "kubernetes.azure.com/agentpool"
 	managedDCGMEnabled = "enabled"
 )
@@ -104,24 +106,50 @@ func (gt *k8sGroundTruth) dcgmExporterPodsOn(nodeName string) []corev1.Pod {
 	return out
 }
 
-// TestDCGMNodePoolLabels validates AKS marks the managed-GPU node for host DCGM, the label the
-// chart's dcgm-host job keeps and dcgmExporter.affinityAKS excludes.
+// TestDCGMNodePoolLabels validates AKS marks the managed-GPU node for host DCGM (the label the chart's
+// dcgm-host job keeps) and as an NVIDIA accelerator node (the label the chart's exporter affinity matches).
 func TestDCGMNodePoolLabels(t *testing.T) {
 	t.Parallel()
 	gt := getGroundTruth(t)
 	managed := gt.poolNode(t, managedPool)
 	require.Equal(t, managedDCGMEnabled, managed.Labels[managedDCGMLabel], "%s node %s label", managedPool, managedDCGMLabel)
+	require.Equal(t, "nvidia", managed.Labels[acceleratorLabel], "%s node %s label", managedPool, acceleratorLabel)
 }
 
-// TestDCGMExporterPodPlacement validates the chart's exporter pod is not scheduled on the managed-GPU node.
+// TestDCGMExporterPodPlacement validates the chart's exporter pod runs on the managed-GPU node, one pod,
+// ready, alongside AKS's host exporter.
 func TestDCGMExporterPodPlacement(t *testing.T) {
 	t.Parallel()
 	gt := getGroundTruth(t)
 	managed := gt.poolNode(t, managedPool)
-	require.Empty(t, gt.dcgmExporterPodsOn(managed.Name), "chart dcgm-exporter pod scheduled on managed-GPU node %s", managed.Name)
+	pods := gt.dcgmExporterPodsOn(managed.Name)
+	require.Len(t, pods, 1, "expected one chart dcgm-exporter pod on managed-GPU node %s", managed.Name)
+	ready := false
+	for _, c := range pods[0].Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			ready = true
+		}
+	}
+	require.True(t, ready, "dcgm-exporter pod %s on %s is not Ready", pods[0].Name, managed.Name)
 }
 
-// TestDCGMEachGPUReportedOnce validates every GPU UUID is reported by exactly one node, one GPU on the managed pool.
+// TestDCGMNoUnhealthyDCGMServicesCondition validates the managed node does not report
+// UnhealthyNvidiaDCGMServices: the chart's exporter running next to AKS's DCGM services must not make AKS
+// consider them unhealthy.
+func TestDCGMNoUnhealthyDCGMServicesCondition(t *testing.T) {
+	t.Parallel()
+	gt := getGroundTruth(t)
+	managed := gt.poolNode(t, managedPool)
+	for _, c := range managed.Status.Conditions {
+		if c.Type == "UnhealthyNvidiaDCGMServices" {
+			require.Equal(t, corev1.ConditionFalse, c.Status, "node %s condition UnhealthyNvidiaDCGMServices: %s", managed.Name, c.Message)
+		}
+	}
+}
+
+// TestDCGMEachGPUReportedOnce validates every GPU UUID is reported by exactly one node, one GPU on the managed
+// pool. DCGM_FI_DEV_GPU_UTIL comes from the chart's exporter only, so this also shows the host exporter's
+// copy of the field is not scraped.
 func TestDCGMEachGPUReportedOnce(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
@@ -146,4 +174,32 @@ func TestDCGMEachGPUReportedOnce(t *testing.T) {
 		uuids[r.Labels.Datapoint["UUID"]] = struct{}{}
 	}
 	require.Len(t, uuids, 1, "expected one GPU on %s, got %d", managedPool, len(uuids))
+}
+
+// TestDCGMProfilingFromHostOnly validates the profiling fields are reported once, by AKS's host exporter:
+// the five it serves have exactly one series per GPU, and the profiling fields only the chart's exporter
+// serves (it leaves them out on AKS with dcgmExporter.profiling=auto) are absent.
+func TestDCGMProfilingFromHostOnly(t *testing.T) {
+	t.Parallel()
+	t.Run("host fields have one series per GPU", func(t *testing.T) {
+		t.Parallel()
+		for _, metricName := range hostProfilingMetricNamesList {
+			seen := map[string]int{}
+			for _, r := range poolResults(t, metricName, managedPool) {
+				seen[r.Labels.Resource["k8s.node.name"]+"/"+r.Labels.Datapoint["UUID"]]++
+			}
+			for gpuKey, n := range seen {
+				require.Equal(t, 1, n, "%s: %d series for GPU %s", metricName, n, gpuKey)
+			}
+		}
+	})
+	for _, metricName := range exporterOnlyProfilingMetrics {
+		metricName := metricName
+		t.Run("absent/"+metricName, func(t *testing.T) {
+			t.Parallel()
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			require.Empty(t, onPool(results, managedPool), "%s must not be reported on a managed pool with profiling=auto", metricName)
+		})
+	}
 }

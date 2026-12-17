@@ -84,14 +84,16 @@ locals {
   #   test_dir = ./test/azure/aks/attr_limit        the attribute-limit processor on 3 nodes with many labels
   #   test_dir = ./test/azure/aks/gpu               NVIDIA GPU metrics on an AKS-managed GPU pool
   #   test_dir = ./test/azure/aks/gpudriver         NVIDIA GPU metrics on driver-install GPU pools
+  #   test_dir = ./test/azure/aks/gpubyo            NVIDIA GPU metrics on a bring-your-own-driver GPU pool
   is_ci         = var.test_dir == "./test/azure/aks/containerinsights"
   is_standard   = var.test_dir == "./test/azure/aks/standard"
   is_filters    = var.test_dir == "./test/azure/aks/filters"
   is_attr_limit = var.test_dir == "./test/azure/aks/attr_limit"
   is_gpu        = var.test_dir == "./test/azure/aks/gpu"
   is_gpu_driver = var.test_dir == "./test/azure/aks/gpudriver"
+  is_gpu_byo    = var.test_dir == "./test/azure/aks/gpubyo"
   # Suites with GPU node pools.
-  has_gpu = local.is_gpu || local.is_gpu_driver
+  has_gpu = local.is_gpu || local.is_gpu_driver || local.is_gpu_byo
   # Suites that run OTel Container Insights, and so the cluster-scraper as well as the node agent.
   otel_ci = local.is_ci || local.is_standard || local.is_filters || local.is_attr_limit || local.has_gpu
 
@@ -180,28 +182,41 @@ locals {
   #
   # "managed" is AKS's --enable-managed-gpu flag. In the core CLI it takes no value: a managed pool passes
   # the flag, and a pool without it gets only the driver (--gpu-driver defaults to Install):
-  #   managed = true   AKS installs the NVIDIA driver, the device plugin and a host DCGM service
-  #                    (metrics on :19400). The chart scrapes that host service (job "dcgm-host").
-  #   managed = false  AKS installs only the driver. The device plugin and the chart's own
-  #                    dcgm-exporter pod (metrics on :9400) are installed by this stack and the chart.
+  #   managed = true   AKS installs the NVIDIA driver, the device plugin and a host DCGM exporter
+  #                    (metrics on :19400). The chart's own dcgm-exporter pod (:9400) runs on the node too
+  #                    and reports everything except profiling; the chart scrapes the host exporter
+  #                    (job "dcgm-host") for the DCGM_FI_PROF_* fields only (dcgmExporter.profiling=auto).
+  #   managed = false  AKS installs only the driver. The device plugin is installed by this stack. The
+  #                    chart's dcgm-exporter pod (:9400) is the only source and, with
+  #                    dcgmExporter.profiling=enabled, reports the profiling fields too.
+  #
+  #   byo = true       (with managed = false) the pool is created with --gpu-driver None: AKS installs
+  #                    nothing, and the NVIDIA GPU Operator (helm_release.gpu_operator) provides the
+  #                    driver, toolkit and device plugin. Until it does, the chart's exporter cannot start.
   #
   # "labels" is a space-separated list of key=value node labels. node-color=green is what the tests
   # filter on; nvidia.com/gpu.present=true is what the device plugin and the toolkit marker target.
   #
   # Per suite:
-  #   gpu       gpumanaged: AKS installs driver, device plugin and DCGM on the host (:19400); the chart scrapes it.
+  #   gpu       gpumanaged: AKS installs driver, device plugin and a host DCGM exporter (:19400); the chart's
+  #             exporter pod (:9400) runs next to it and the chart scrapes the host exporter for profiling.
+  #   gpubyo    gpubyo: no driver from AKS; the GPU Operator installs it after the chart, and the chart's
+  #             dcgm-exporter pod (:9400) recovers by itself. gpubyo runs multi-gpu-burn.
   #   gpudriver gpuidle, gpuburn: AKS installs the driver only; the test installs the device plugin and the
   #             chart's dcgm-exporter pod (:9400) runs on both. gpuidle stays idle, gpuburn runs multi-gpu-burn
   #             (the EKS gpu_single and gpu_multi node groups).
   gpu_pools = local.is_gpu ? {
-    gpumanaged = { managed = true, size = var.aks_gpu_vm_size, labels = "ci-test.example.com/node-color=green" }
+    gpumanaged = { managed = true, byo = false, size = var.aks_gpu_vm_size, labels = "ci-test.example.com/node-color=green" }
     } : local.is_gpu_driver ? {
-    gpuidle = { managed = false, size = var.aks_gpu_vm_size, labels = "ci-test.example.com/node-color=green nvidia.com/gpu.present=true" }
-    gpuburn = { managed = false, size = var.aks_gpu_burn_vm_size, labels = "ci-test.example.com/node-color=green nvidia.com/gpu.present=true" }
+    gpuidle = { managed = false, byo = false, size = var.aks_gpu_vm_size, labels = "ci-test.example.com/node-color=green nvidia.com/gpu.present=true" }
+    gpuburn = { managed = false, byo = false, size = var.aks_gpu_burn_vm_size, labels = "ci-test.example.com/node-color=green nvidia.com/gpu.present=true" }
+    } : local.is_gpu_byo ? {
+    # No nvidia.com/gpu.present label: the GPU Operator's node feature discovery sets it once the node is ready.
+    gpubyo = { managed = false, byo = true, size = var.aks_gpu_vm_size, labels = "ci-test.example.com/node-color=green" }
   } : {}
   # Pool that runs the multi-gpu-burn load (the busy GPU). In the gpudriver suite the other pool,
   # gpuidle, deliberately runs nothing so the tests can check idle-GPU readings.
-  gpu_burn_pool = local.is_gpu ? "gpumanaged" : "gpuburn"
+  gpu_burn_pool = local.is_gpu ? "gpumanaged" : local.is_gpu_byo ? "gpubyo" : "gpuburn"
   # Keeps ordinary pods off the (expensive) GPU nodes. The chart's agents tolerate every taint, and
   # the GPU workloads in this file tolerate this one explicitly.
   gpu_taint = "sku=gpu:NoSchedule"
@@ -241,17 +256,87 @@ locals {
       "containerInsights.enabled"     = "false"
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
+      # "auto" is the chart default on AKS: the chart's exporter leaves the profiling fields out, because
+      # AKS's host exporter holds the GPU's profiling counters, and the agent scrapes that exporter for them.
+      "dcgmExporter.profiling" = "auto"
+      # TEMPORARY, same pin as gpudriver (see there): the chart's exporter now runs on this pool too.
+      "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
     }
     "./test/azure/aks/gpudriver" = {
       "containerInsights.enabled"     = "false"
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
+      # Nothing else on these nodes runs DCGM, so the exporter can hold the profiling counters and serve
+      # the DCGM_FI_PROF_* fields itself. On AKS the chart default (auto) leaves them out.
+      "dcgmExporter.profiling" = "enabled"
       # TEMPORARY: pin the chart's exporter image. The chart on upstream main defaults to 4.7.0-4.9.0-distroless,
       # whose pods crash at start with "read config file /etc/dcgm-exporter/config.yaml: no such file" (run
       # 44269601040, operator 3.8.1). Remove this once the chart and operator agree on the exporter.
       "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
     }
+    # Same as gpudriver: nothing but the chart's exporter runs DCGM on the node, so it serves the profiling
+    # fields itself. The annotation the NRI plugin needs is in local.byo_values_yaml (helm_release.values).
+    "./test/azure/aks/gpubyo" = {
+      "containerInsights.enabled"     = "false"
+      "otelContainerInsights.enabled" = "true"
+      "dcgmExporter.enabled"          = "true"
+      "dcgmExporter.profiling"        = "enabled"
+      # TEMPORARY, same pin as gpudriver (see there).
+      "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
+    }
   }
+
+  # Chart values of the gpubyo suite that are not plain key=value pairs. The annotation makes the NRI plugin of the
+  # GPU Operator inject the driver libraries into the exporter pod; without it the pod keeps failing even after
+  # the driver is installed. The chart copies it from the DcgmExporter resource onto the pod.
+  byo_values_yaml = <<-EOT
+    dcgmExporter:
+      podAnnotations:
+        nvidia.cdi.k8s.io/container.dcgm-exporter: "management.nvidia.com/gpu=all"
+  EOT
+
+  # NVIDIA GPU Operator values for the gpubyo suite (verified on a Tesla T4, Ubuntu 24.04).
+  #  - dcgm and dcgmExporter off: a second exporter on the same GPU would compete with the chart's.
+  #  - cdi + nriPluginEnabled: the toolkit injects the driver into pods that ask for it by annotation, and
+  #    NRI_MANAGEMENT_CDI_DEVICE_NAMESPACES allows that for the agent's namespace.
+  #  - tolerations: only because the pool is tainted ${local.gpu_taint}. Setting them REPLACES the chart's
+  #    defaults, so the defaults are repeated.
+  gpu_operator_values_yaml = <<-EOT
+    dcgmExporter:
+      enabled: false
+    dcgm:
+      enabled: false
+    cdi:
+      enabled: true
+      nriPluginEnabled: true
+    toolkit:
+      env:
+        - name: NRI_MANAGEMENT_CDI_DEVICE_NAMESPACES
+          value: ${local.namespace}
+    daemonsets:
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+        - key: sku
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+    node-feature-discovery:
+      worker:
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Equal
+            value: ""
+            effect: NoSchedule
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+          - key: sku
+            operator: Equal
+            value: gpu
+            effect: NoSchedule
+  EOT
 
   # Final chart values, in increasing priority: common values, then the suite's values, then
   # var.helm_set_values (anything passed on the command line wins).
@@ -395,7 +480,7 @@ resource "null_resource" "gpu_node_pool" {
         --node-vm-size '${pool.size}' \
         --vnet-subnet-id '${data.azurerm_subnet.selected.id}' \
         --node-taints '${local.gpu_taint}' \
-        --labels ${pool.labels} ${pool.managed ? "--enable-managed-gpu" : ""} \
+        --labels ${pool.labels} ${pool.managed ? "--enable-managed-gpu" : ""} ${pool.byo ? "--gpu-driver None" : ""} \
         --only-show-errors --output none
       %{~endfor~}
     EOT
@@ -489,6 +574,104 @@ resource "kubernetes_daemon_set_v1" "nvidia_toolkit_ready" {
 }
 
 #####################################################################
+# Bring-your-own-driver pool (gpubyo). The pool has no driver (--gpu-driver None), so the order matters,
+# and it is the point of the suite: the chart goes in first, its exporter pod fails for want of
+# libnvidia-ml, and then the NVIDIA GPU Operator provides the driver and the pod must start by itself.
+#   1. byo_baseline  waits for the exporter pod to fail with ERROR_LIBRARY_NOT_FOUND and records what it
+#                    saw in the ConfigMap byo-baseline (the Go tests read it back). It never fails the
+#                    apply: if the failure is not seen, the Go test reports it.
+#   2. gpu_operator  installs the driver, toolkit (with the NRI plugin) and device plugin.
+#   3. byo_recovery  waits for the SAME exporter pod to become Ready with no manual step, and for the node to
+#                    advertise nvidia.com/gpu. It fails the apply if that does not happen, because
+#                    nothing after it can work.
+#####################################################################
+resource "null_resource" "byo_baseline" {
+  count = local.is_gpu_byo ? 1 : 0
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -u
+      name=""; restarts=0; ready=""; line=""
+      for i in $(seq 1 30); do
+        pod=$(${local.kubectl} get pod -l app.kubernetes.io/name=dcgm-exporter -o name | head -n 1)
+        if [ -n "$pod" ]; then
+          name=$${pod#pod/}
+          restarts=$(${local.kubectl} get pod "$name" -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null)
+          restarts=$${restarts:-0}
+          line=$( (${local.kubectl} logs "$name" --tail=-1 2>/dev/null; ${local.kubectl} logs "$name" --previous --tail=-1 2>/dev/null) | grep -m 1 ERROR_LIBRARY_NOT_FOUND || true)
+          if [ -n "$line" ] && [ "$restarts" -ge 1 ]; then break; fi
+        fi
+        sleep 10
+      done
+      ready=$(${local.kubectl} get pod "$name" -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null || true)
+      echo "=== pre-driver baseline: pod=$name restarts=$restarts ready=$ready"
+      echo "log line: $line"
+      ${local.kubectl} get pods -o wide || true
+      ${local.kubectl} delete configmap byo-baseline --ignore-not-found
+      ${local.kubectl} create configmap byo-baseline \
+        --from-literal=pod-name="$name" --from-literal=restart-count="$restarts" \
+        --from-literal=ready="$${ready:-false}" --from-literal=log-line="$line"
+    EOT
+  }
+  depends_on = [helm_release.aws_observability, null_resource.gpu_node_pool]
+}
+
+resource "helm_release" "gpu_operator" {
+  count            = local.is_gpu_byo ? 1 : 0
+  name             = "gpu-operator"
+  repository       = "https://helm.ngc.nvidia.com/nvidia"
+  chart            = "gpu-operator"
+  version          = var.gpu_operator_version
+  namespace        = "gpu-operator"
+  create_namespace = true
+  values           = [local.gpu_operator_values_yaml]
+  # Readiness is checked in byo_recovery, which also records how long it took.
+  wait    = false
+  timeout = 900
+
+  depends_on = [null_resource.byo_baseline]
+}
+
+resource "null_resource" "byo_recovery" {
+  count = local.is_gpu_byo ? 1 : 0
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -u
+      kc() { kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' "$@"; }
+      before=$(${local.kubectl} get configmap byo-baseline -o jsonpath='{.data.pod-name}')
+      start=$(date +%s)
+      recovery_failed() {
+        echo "BYO recovery failed: $1"
+        kc get pods -A -o wide || true
+        kc -n gpu-operator describe pods || true
+        ${local.kubectl} describe pod -l app.kubernetes.io/name=dcgm-exporter || true
+        ${local.kubectl} logs -l app.kubernetes.io/name=dcgm-exporter --tail=50 || true
+        exit 1
+      }
+      [ -n "$before" ] || recovery_failed "the baseline step found no exporter pod"
+      ok=""
+      for i in $(seq 1 90); do
+        ready=$(${local.kubectl} get pod "$before" -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null || true)
+        if [ "$ready" = "true" ]; then ok=yes; break; fi
+        sleep 10
+      done
+      [ -n "$ok" ] || recovery_failed "exporter pod $before is not Ready 15 minutes after the GPU Operator was installed"
+      seconds=$(( $(date +%s) - start ))
+      gpus=""
+      for i in $(seq 1 30); do
+        gpus=$(kc get nodes -l kubernetes.azure.com/agentpool=gpubyo -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null || true)
+        if [ "$gpus" = "1" ]; then break; fi
+        sleep 10
+      done
+      [ "$gpus" = "1" ] || recovery_failed "the node does not advertise nvidia.com/gpu"
+      echo "=== recovered: exporter pod $before Ready $seconds s after the GPU Operator install"
+      ${local.kubectl} delete configmap byo-recovery --ignore-not-found
+      ${local.kubectl} create configmap byo-recovery --from-literal=pod-name="$before" --from-literal=seconds="$seconds"
+    EOT
+  }
+  depends_on = [helm_release.gpu_operator]
+}
+
+#####################################################################
 # Helm chart install
 #####################################################################
 data "external" "clone_helm_chart" {
@@ -515,7 +698,7 @@ resource "helm_release" "aws_observability" {
   namespace = kubernetes_namespace.cwagent.metadata[0].name
 
   set    = [for name, value in local.helm_values : { name = name, value = value }]
-  values = local.is_filters ? [local.filters_values_yaml] : []
+  values = local.is_filters ? [local.filters_values_yaml] : local.is_gpu_byo ? [local.byo_values_yaml] : []
 
   depends_on = [
     data.external.clone_helm_chart,
@@ -669,8 +852,8 @@ resource "null_resource" "ci_otlp_log_group_cleanup" {
 # container match terraform/eks/daemon/otel-gpu so the same checks apply.
 # It keeps one GPU busy for an hour (the "3600" argument is seconds), longer than any test run, so
 # the tests see non-zero utilisation. The pod label pod-color=magenta is what the tests look for on
-# the driver-install path; on the managed path they assert that pod attribution is absent, because
-# host DCGM has no pod mapping.
+# the chart's exporter series on both paths. On a managed pool the profiling series of AKS's host
+# exporter have no pod mapping, and the tests assert that attribution is absent on them.
 #####################################################################
 resource "kubernetes_deployment_v1" "gpu_burn" {
   count = local.has_gpu ? 1 : 0
@@ -717,10 +900,11 @@ resource "kubernetes_deployment_v1" "gpu_burn" {
   }
   # Readiness is checked in gpu_workload_ready, so a stuck pod still leaves diagnostics and test results.
   wait_for_rollout = false
-  depends_on       = [null_resource.gpu_node_pool]
+  # byo_recovery: the pool has no device plugin, so the pod could not be scheduled, until the GPU Operator is up.
+  depends_on = [null_resource.gpu_node_pool, null_resource.byo_recovery]
 }
 
-# Waits for gpu-burn (and, for gpudriver, the chart's dcgm-exporter pods), then for GPU metrics to reach
+# Waits for gpu-burn and the chart's dcgm-exporter pods, then for GPU metrics to reach
 # CloudWatch, as terraform/eks/daemon/otel-gpu does.
 # Fails fast: when the burn workload or the exporter is not ready within its limit, it prints the pod state
 # and fails the apply at once, so a broken GPU setup shows a clear error instead of running into the job's
@@ -743,7 +927,6 @@ resource "null_resource" "gpu_workload_ready" {
       }
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=600s \
         || gpu_setup_failed "multi-gpu-burn is not ready after 10 minutes"
-      %{~if local.is_gpu_driver~}
       found=""
       for i in $(seq 1 18); do
         if ${local.kubectl} get pod -l app.kubernetes.io/name=dcgm-exporter -o name | grep -q .; then found=yes; break; fi
@@ -752,7 +935,6 @@ resource "null_resource" "gpu_workload_ready" {
       [ -n "$found" ] || gpu_setup_failed "no dcgm-exporter pod was created within 3 minutes"
       ${local.kubectl} wait pod -l app.kubernetes.io/name=dcgm-exporter --for=condition=Ready --timeout=300s \
         || gpu_setup_failed "dcgm-exporter pods are not Ready after 5 minutes"
-      %{~endif~}
       sleep 360
     EOT
   }

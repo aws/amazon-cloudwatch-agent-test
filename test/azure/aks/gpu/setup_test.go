@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 // Package gpu validates NVIDIA DCGM metrics from OTel Container Insights on AKS. It mirrors
-// test/otel/gpu (EKS) on a cluster with one AKS-managed GPU node pool (gpumanaged): DCGM runs on the
-// host (:19400), is scraped by the chart's dcgm-host job, and the node runs gpu-burn.
+// test/otel/gpu (EKS) on a cluster with one AKS-managed GPU node pool (gpumanaged). The node runs gpu-burn and
+// two DCGM exporters: the chart's own dcgm-exporter pod (:9400, everything except profiling) and AKS's host
+// exporter (:19400), which the chart's dcgm-host job scrapes for the profiling fields only.
 //
 // terraform/azure/aks with test_dir=./test/azure/aks/gpu creates the cluster.
 package gpu

@@ -13,10 +13,11 @@ Each suite runs against its own AKS cluster created by one Terraform stack, `ter
 | `./test/azure/aks/standard` | Port of `test/otel/standard` (184 tests): kube-state-metrics, kubelet, cadvisor, node-exporter, control plane, dedup, resolution, common labels, host validation | 1 node | default |
 | `./test/azure/aks/filters` | Port of `test/otel/filters`: the chart's `otelFilters` | 2 nodes | default |
 | `./test/azure/aks/attr_limit` | Port of `test/otel/attr_limit`: attribute-limit processor with many node and pod labels | 3 nodes | default |
-| `./test/azure/aks/gpu` | OTel Container Insights plus DCGM on an AKS-managed GPU pool | CPU pool + T4 pool | `wip` |
-| `./test/azure/aks/gpudriver` | DCGM from the chart's exporter on driver-install GPU pools (idle and burn pools, gpu-burn workload) | CPU pool + 2 T4 pools | `wip` |
+| `./test/azure/aks/gpu` | OTel Container Insights plus DCGM on an AKS-managed GPU pool: the chart's exporter and AKS's host exporter (profiling fields) side by side | CPU pool + T4 pool | `wip` |
+| `./test/azure/aks/gpudriver` | DCGM from the chart's exporter, with profiling fields, on driver-install GPU pools (idle and burn pools, gpu-burn workload) | CPU pool + 2 T4 pools | `wip` |
+| `./test/azure/aks/gpubyo` | DCGM on a bring-your-own-driver GPU pool (`--gpu-driver None`): the chart's exporter fails before a driver exists, then recovers by itself once the NVIDIA GPU Operator installs one | CPU pool + T4 pool | `wip` |
 
-Every row gates CI except `gpu` and `gpudriver`, which are `wip` (a failing `wip` job only warns). The GPU suites stay `wip` until T4 quota is confirmed in the CI subscription and the chart supports the AKS DCGM exporter (aws-observability/helm-charts#387) in a release.
+Every row gates CI except `gpu`, `gpudriver` and `gpubyo`, which are `wip` (a failing `wip` job only warns). The GPU suites stay `wip` until T4 quota is confirmed in the CI subscription and the chart supports the AKS DCGM exporter (aws-observability/helm-charts#387) in a release.
 
 ## Differences from EKS
 
@@ -54,6 +55,8 @@ terraform destroy   # same -var flags
 
 ## Known follow-ups
 
-- `helm_chart_repo` defaults to `https://github.com/aws-observability/helm-charts.git`. The GPU suites need aws-observability/helm-charts #387 (DCGM on AKS); until it is released they only pass against a chart that carries it, for example `-var helm_chart_repo=<fork url> -var helm_chart_branch=<branch>`.
-- `dcgmExporter.image.tag` is pinned to `4.6.1-4.8.4-distroless`. Remove it when the chart default works on AKS.
+- `helm_chart_repo` defaults to `https://github.com/aws-observability/helm-charts.git`. The GPU suites need aws-observability/helm-charts#387 (DCGM on AKS); until it is released they only pass against a chart that carries it, for example `-var helm_chart_repo=<fork url> -var helm_chart_branch=<branch>`.
+- `dcgmExporter.image.tag` is pinned to `4.6.1-4.8.4-distroless` in all three GPU suites. Remove it when the chart default works on AKS.
+- `dcgmExporter.profiling` is `auto` in the `gpu` suite (the chart's exporter leaves out the `DCGM_FI_PROF_*` fields and the agent scrapes AKS's host exporter for them) and `enabled` in `gpudriver` and `gpubyo` (nothing else on the nodes runs DCGM).
+- `gpubyo` installs the chart first, records the exporter's pre-driver failure (`ERROR_LIBRARY_NOT_FOUND`) in the ConfigMap `byo-baseline`, then installs NVIDIA's `gpu-operator` (`gpu_operator_version`, default `v26.7.3`, NRI plugin on) and waits for the same exporter pod to become Ready (ConfigMap `byo-recovery`). The chart value `dcgmExporter.podAnnotations` carries the annotation the NRI plugin needs. The NRI plugin is not generally available upstream, so this recipe may change with the operator version.
 - Not ported from EKS: multi-GPU, `gpu_dra`, `gpu_filters`, `performance`.

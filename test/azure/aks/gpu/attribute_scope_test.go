@@ -15,8 +15,8 @@ import (
 )
 
 // TestDCGMDeprecatedSemconvAttributesRemoved asserts the dcgm pipeline deletes the
-// deprecated semantic-convention attributes the Prometheus receiver injects, on the metrics of the AKS host
-// DCGM job. It is the managed-GPU copy of the EKS test of the same name in test/otel/gpu.
+// deprecated semantic-convention attributes the Prometheus receiver injects, on the metrics of both scrape
+// paths (the chart's exporter and AKS's host exporter). It is the managed-GPU copy of the EKS test of the same name in test/otel/gpu.
 //
 // url.scheme is not asserted present here. GPU nodes carry enough labels to reach
 // max_total_attributes, and the attribute-limit processor then drops by tier.
@@ -35,8 +35,8 @@ func TestDCGMDeprecatedSemconvAttributesRemoved(t *testing.T) {
 }
 
 // TestDCGMRawLabelsOnlyAtDatapointScope asserts the raw Prometheus labels the dcgm
-// groupbyattrs processor lifts to resource scope are not left there. On a managed node there is no pod
-// attribution, so the keys are expected on neither scope, and this checks the resource side. It is the
+// groupbyattrs processor lifts to resource scope are not left there. The chart's exporter attributes the
+// burned GPU to a pod and keeps the raw keys at datapoint scope; this checks the resource side for both paths. It is the
 // managed-GPU copy of the EKS test of the same name in test/otel/gpu.
 func TestDCGMRawLabelsOnlyAtDatapointScope(t *testing.T) {
 	t.Parallel()
