@@ -85,7 +85,8 @@ func TestDCGMHostAttributes(t *testing.T) {
 }
 
 // TestDCGMScrapePath validates which scrape path each series came from. The server port is the reliable
-// marker: the chart's exporter pod is on :9400, AKS's host exporter on :19400. (service.name is not:
+// marker for the chart's exporter pod (:9400); AKS's host exporter (:19400) is told apart by its job name,
+// dcgm-host. (For the chart's exporter, service.name is not a marker:
 // the chart's service identity chain names a series attributed to a pod after the pod's workload.)
 // Profiling fields must come from the host exporter only, and its exporter node_name must match the node
 // the agent attributes the series to.
@@ -94,8 +95,10 @@ func TestDCGMScrapePath(t *testing.T) {
 	forEachPoolMetric(t, func(t *testing.T, pool, metricName string, results []otelmetrics.MetricResult) {
 		for _, r := range results {
 			if isHostProfiling(metricName) {
-				require.Equal(t, "19400", r.Labels.Resource["server.port"], "%s on %s: server.port", metricName, pool)
+				// The host job targets the node through service discovery, which leaves server.port unset, so the
+				// job name is the marker, and the port must at least not be the chart exporter's.
 				require.Equal(t, "dcgm-host", r.Labels.Resource["service.name"], "%s on %s: service.name", metricName, pool)
+				require.NotEqual(t, "9400", r.Labels.Resource["server.port"], "%s on %s: server.port", metricName, pool)
 				require.Equal(t, r.Labels.Resource["k8s.node.name"], r.Labels.Datapoint["node_name"],
 					"%s on %s: datapoint node_name should equal k8s.node.name", metricName, pool)
 			} else {
