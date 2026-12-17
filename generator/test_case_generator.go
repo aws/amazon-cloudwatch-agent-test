@@ -41,6 +41,7 @@ type matrixRow struct {
 	MaxAttempts         int    `json:"max_attempts"`
 	SELinuxBranch       string `json:"selinux_branch"`
 	WIP                 bool   `json:"wip,omitempty"` // Work In Progress - failures won't block CI
+	TestMode            string `json:"test_mode,omitempty"`
 }
 
 type testConfig struct {
@@ -66,6 +67,8 @@ type testConfig struct {
 	excludedTests string
 	// wip marks test as Work In Progress - failures won't block CI
 	wip bool
+	// testMode is passed to the terraform test_mode variable
+	testMode string
 }
 
 const (
@@ -75,6 +78,13 @@ const (
 
 // you can't have a const map in golang
 var testTypeToTestConfig = map[string][]testConfig{
+	"aks": {
+		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks", testMode: "otlp"},
+		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks", testMode: "containerinsights"},
+	},
+	"gke": {
+		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
+	},
 	"ec2_gpu": {
 		{testDir: "./test/nvidia_gpu"},
 	},
@@ -865,6 +875,7 @@ func genMatrix(testType string, testConfigs []testConfig, ami []string, override
 				MaxAttempts:   testConfig.maxAttempts,
 				ExcludedTests: testConfig.excludedTests,
 				WIP:           testConfig.wip,
+				TestMode:      testConfig.testMode,
 			}
 			err = mapstructure.Decode(test, &row)
 			if err != nil {
