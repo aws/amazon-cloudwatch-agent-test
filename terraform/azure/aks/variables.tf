@@ -13,12 +13,13 @@ variable "region" {
 #   "./test/azure/aks/attr_limit"        -> the attribute-limit processor on 3 nodes with many labels
 #   "./test/azure/aks/gpu"               -> OTEL Container Insights + DCGM on an AKS-managed GPU pool
 #   "./test/azure/aks/gpudriver"         -> OTEL Container Insights + DCGM from the chart's exporter on driver-install GPU pools
+#   "./test/azure/aks/gpubyo"            -> OTEL Container Insights + DCGM from the chart's exporter on a bring-your-own-driver GPU pool (NVIDIA GPU Operator)
 variable "test_dir" {
   type    = string
   default = "./test/azure/aks"
   validation {
-    condition     = contains(["./test/azure/aks", "./test/azure/aks/containerinsights", "./test/azure/aks/standard", "./test/azure/aks/filters", "./test/azure/aks/attr_limit", "./test/azure/aks/gpu", "./test/azure/aks/gpudriver"], var.test_dir)
-    error_message = "test_dir must be \"./test/azure/aks\", \"./test/azure/aks/containerinsights\", \"./test/azure/aks/standard\", \"./test/azure/aks/filters\", \"./test/azure/aks/attr_limit\", \"./test/azure/aks/gpu\" or \"./test/azure/aks/gpudriver\"."
+    condition     = contains(["./test/azure/aks", "./test/azure/aks/containerinsights", "./test/azure/aks/standard", "./test/azure/aks/filters", "./test/azure/aks/attr_limit", "./test/azure/aks/gpu", "./test/azure/aks/gpudriver", "./test/azure/aks/gpubyo"], var.test_dir)
+    error_message = "test_dir must be \"./test/azure/aks\", \"./test/azure/aks/containerinsights\", \"./test/azure/aks/standard\", \"./test/azure/aks/filters\", \"./test/azure/aks/attr_limit\", \"./test/azure/aks/gpu\", \"./test/azure/aks/gpudriver\" or \"./test/azure/aks/gpubyo\"."
   }
 }
 
@@ -60,6 +61,12 @@ variable "aks_gpu_vm_size" {
   type        = string
   description = "VM size of the gpumanaged pool (gpu suite) and the gpuidle pool (gpudriver suite)."
   default     = "Standard_NC4as_T4_v3"
+}
+
+variable "gpu_operator_version" {
+  type        = string
+  description = "Version of NVIDIA's gpu-operator chart that provides the driver, toolkit and device plugin on the bring-your-own-driver pool (gpubyo suite). The NRI plugin it relies on is not generally available upstream, so the recipe may change with the version."
+  default     = "v26.7.3"
 }
 
 variable "aks_gpu_burn_vm_size" {

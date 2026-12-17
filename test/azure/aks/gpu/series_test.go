@@ -40,6 +40,20 @@ func TestDCGMNoDuplicateSeries(t *testing.T) {
 	}
 }
 
+// TestDCGMNoDuplicateProfilingSeries validates one series per (node, GPU UUID) for a profiling field of
+// AKS's host exporter: the chart's exporter does not report it as well.
+func TestDCGMNoDuplicateProfilingSeries(t *testing.T) {
+	t.Parallel()
+	r := poolResults(t, "DCGM_FI_PROF_GR_ENGINE_ACTIVE", managedPool)[0]
+	node, uuid := r.Labels.Resource["k8s.node.name"], r.Labels.Datapoint["UUID"]
+	require.NotEmpty(t, uuid, "result on %s without UUID", node)
+	promql := fmt.Sprintf(`DCGM_FI_PROF_GR_ENGINE_ACTIVE{"@resource.k8s.cluster.name"="%s","@resource.k8s.node.name"="%s",UUID="%s"}`,
+		otelmetrics.EscapePromQLValue(cfg.ClusterName), otelmetrics.EscapePromQLValue(node), otelmetrics.EscapePromQLValue(uuid))
+	pinned, err := client.Query(context.Background(), promql)
+	require.NoError(t, err, "querying pinned DCGM_FI_PROF_GR_ENGINE_ACTIVE")
+	require.Len(t, pinned, 1, "expected exactly 1 series for DCGM_FI_PROF_GR_ENGINE_ACTIVE{node=%s,UUID=%s}", node, uuid)
+}
+
 // TestDCGMResolution validates DCGM_FI_DEV_GPU_UTIL is scraped about every 30s on each pool.
 func TestDCGMResolution(t *testing.T) {
 	t.Parallel()

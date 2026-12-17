@@ -14,15 +14,19 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
 
-// TestDCGMInstrumentationScope validates the scope name and CloudWatch scope attributes the
-// dcgm_host pipeline stamps. The version is only checked for presence (the chart sets the exporter
-// image tag, not the AKS host DCGM version).
+// TestDCGMInstrumentationScope validates the scope name and the CloudWatch scope attributes both paths
+// stamp. The version differs: the chart's exporter series carry the exporter image tag, and AKS's host
+// exporter series carry an empty version, because its build follows the node image and is not ours.
 func TestDCGMInstrumentationScope(t *testing.T) {
 	t.Parallel()
 	forEachPoolMetric(t, func(t *testing.T, pool, metricName string, results []otelmetrics.MetricResult) {
 		for _, r := range results {
 			require.Equal(t, "github.com/NVIDIA/dcgm-exporter", r.Labels.Instrumentation["@name"], "%s on %s: @instrumentation.@name", metricName, pool)
-			require.NotEmpty(t, r.Labels.Instrumentation["@version"], "%s on %s: @instrumentation.@version", metricName, pool)
+			if isHostProfiling(metricName) {
+				require.Empty(t, r.Labels.Instrumentation["@version"], "%s on %s: AKS host exporter series must have no scope version", metricName, pool)
+			} else {
+				require.NotEmpty(t, r.Labels.Instrumentation["@version"], "%s on %s: @instrumentation.@version", metricName, pool)
+			}
 			require.Equal(t, "cloudwatch-agent", r.Labels.Instrumentation["cloudwatch.source"], "%s on %s: cloudwatch.source", metricName, pool)
 			require.Equal(t, "k8s-otel-container-insights", r.Labels.Instrumentation["cloudwatch.solution"], "%s on %s: cloudwatch.solution", metricName, pool)
 			require.Equal(t, "dcgm", r.Labels.Instrumentation["cloudwatch.pipeline"], "%s on %s: cloudwatch.pipeline", metricName, pool)
@@ -80,15 +84,23 @@ func TestDCGMHostAttributes(t *testing.T) {
 	})
 }
 
-// TestDCGMHostScrapePath validates the metrics come through the chart's dcgm-host scrape job (AKS host
-// DCGM on :19400) and that the exporter's node_name matches the node the agent attributes them to.
-func TestDCGMHostScrapePath(t *testing.T) {
+// TestDCGMScrapePath validates which scrape path each series came from. The server port is the reliable
+// marker: the chart's exporter pod is on :9400, AKS's host exporter on :19400. (service.name is not:
+// the chart's service identity chain names a series attributed to a pod after the pod's workload.)
+// Profiling fields must come from the host exporter only, and its exporter node_name must match the node
+// the agent attributes the series to.
+func TestDCGMScrapePath(t *testing.T) {
 	t.Parallel()
 	forEachPoolMetric(t, func(t *testing.T, pool, metricName string, results []otelmetrics.MetricResult) {
 		for _, r := range results {
-			require.Equal(t, "dcgm-host", r.Labels.Resource["service.name"], "%s on %s: service.name", metricName, pool)
-			require.Equal(t, r.Labels.Resource["k8s.node.name"], r.Labels.Datapoint["node_name"],
-				"%s on %s: datapoint node_name should equal k8s.node.name", metricName, pool)
+			if isHostProfiling(metricName) {
+				require.Equal(t, "19400", r.Labels.Resource["server.port"], "%s on %s: server.port", metricName, pool)
+				require.Equal(t, "dcgm-host", r.Labels.Resource["service.name"], "%s on %s: service.name", metricName, pool)
+				require.Equal(t, r.Labels.Resource["k8s.node.name"], r.Labels.Datapoint["node_name"],
+					"%s on %s: datapoint node_name should equal k8s.node.name", metricName, pool)
+			} else {
+				require.Equal(t, "9400", r.Labels.Resource["server.port"], "%s on %s: server.port", metricName, pool)
+			}
 		}
 	})
 }
