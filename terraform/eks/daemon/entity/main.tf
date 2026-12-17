@@ -387,7 +387,8 @@ resource "null_resource" "validator" {
     command = <<-EOT
       echo "Validating EKS logs for entity fields"
       cd ../../../..
-      go test ${var.test_dir} -timeout 1h -eksClusterName=${aws_eks_cluster.this.name} -computeType=EKS -v -eksDeploymentStrategy=DAEMON -instanceId=${data.aws_instance.eks_node_detail.instance_id}
+      go test ${var.test_dir} -timeout 1h -eksClusterName=${aws_eks_cluster.this.name} -computeType=EKS -v -eksDeploymentStrategy=DAEMON -instanceId=${data.aws_instance.eks_node_detail.instance_id} &&
+      go test ./test/eks_rbac -timeout 30m -eksClusterName=${aws_eks_cluster.this.name} -region=${var.region} -computeType=EKS -v
     EOT
   }
 }

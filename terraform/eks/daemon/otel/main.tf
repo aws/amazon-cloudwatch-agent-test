@@ -766,6 +766,11 @@ resource "null_resource" "validator" {
         -eksDeploymentStrategy=DAEMON \
         -region=${var.region} || rc=1
 
+      echo "Checking agent and fluent-bit logs for RBAC denials..."
+      go test -timeout 30m -v ./test/eks_rbac -run TestNoRBACForbiddenInLogs \
+        -eksClusterName=${aws_eks_cluster.this.name} \
+        -region=${var.region} || rc=1
+
       echo "Running OTEL solutions tests (Karpenter)..."
       go test -tags integration -timeout 1h -v ./test/otel/solutions/karpenter/... \
         -eksClusterName=${aws_eks_cluster.this.name} \
