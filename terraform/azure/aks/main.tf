@@ -1521,10 +1521,11 @@ resource "null_resource" "integration_test" {
         k="kubectl --kubeconfig=$KUBECONFIG -n ${local.namespace}"
         $k get pods -o wide || true
         for pod in $($k get pods -o name | grep cloudwatch-agent); do
+          echo "--- $pod: started at / detections that reported azure.vm ---"
+          $k get "$pod" -o jsonpath='{.status.startTime}{"\n"}' || true
+          $k logs "$pod" --tail=-1 | grep 'detected resource information' | grep -c '"cloud.platform":"azure.vm"' || true
           echo "--- $pod: resource detection, Azure metadata and errors ---"
           $k logs "$pod" --tail=-1 | grep -iE 'resourcedetection|detector|azure|aks|imds|metadata|cloud\.platform|error|warn' | tail -n 80 || true
-          echo "--- $pod: KUBERNETES_SERVICE_HOST ---"
-          $k exec "$pod" -- printenv KUBERNETES_SERVICE_HOST || true
         done
       fi
       exit $rc
