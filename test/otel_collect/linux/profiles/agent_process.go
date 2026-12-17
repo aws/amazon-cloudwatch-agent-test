@@ -21,7 +21,7 @@ type agentProcess struct {
 	activeState string
 }
 
-// runCommand runs a shell command; tests replace it to simulate older systemd versions.
+// runCommand runs a shell command; tests replace it to fake systemd and the translated config.
 var runCommand = common.RunCommand
 
 // readAgentProcess reads the agent unit's MainPID and ActiveState, and NRestarts where systemd has it.

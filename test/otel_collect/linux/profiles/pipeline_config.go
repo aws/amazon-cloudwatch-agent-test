@@ -20,6 +20,9 @@ const (
 	serviceNameKey = "service.name"
 
 	fallbackServiceName = "unknown_service"
+
+	attributeLimitProcessorType      = "awsattributelimit"
+	dropOriginalPayloadProcessorType = "droporiginalpayload"
 )
 
 type collectorConfig struct {
@@ -62,6 +65,23 @@ func parseProfilesPipeline(content []byte) (profilesPipeline, error) {
 		pipelineConfig:            pipeline,
 		identityProfileStatements: flattenStatements(cfg.Processors[profilesIdentityProcessorID].ProfileStatements),
 	}, nil
+}
+
+func profilesPipelineHasProcessor(typ string) (bool, error) {
+	yamlContent, err := runCommand("sudo cat " + translatedYamlPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to read translated agent config %s: %w", translatedYamlPath, err)
+	}
+	p, err := parseProfilesPipeline([]byte(yamlContent))
+	if err != nil {
+		return false, err
+	}
+	for _, id := range p.Processors {
+		if componentType(id) == typ {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func flattenStatements(groups []statementGroup) []string {

@@ -23,15 +23,49 @@ func TestBuildAttributeCapPayload(t *testing.T) {
 			Resource struct {
 				Attributes []resourceAttr `json:"attributes"`
 			} `json:"resource"`
+			ScopeProfiles []struct {
+				Profiles []struct {
+					AttributeIndices []int `json:"attributeIndices"`
+				} `json:"profiles"`
+			} `json:"scopeProfiles"`
 		} `json:"resourceProfiles"`
+		Dictionary struct {
+			StringTable    []string `json:"stringTable"`
+			AttributeTable []struct {
+				KeyStrindex int `json:"keyStrindex"`
+				Value       struct {
+					StringValue string `json:"stringValue"`
+				} `json:"value"`
+			} `json:"attributeTable"`
+		} `json:"dictionary"`
+	}
+	for _, key := range []string{`"attributeTable":`, `"attributeIndices":`, `"keyStrindex":`} {
+		require.Contains(t, string(payload), key, "the agent's OTLP JSON reader matches keys exactly")
 	}
 	require.NoError(t, json.Unmarshal(payload, &req))
-	require.Len(t, req.ResourceProfiles, 2, "the request has to mix a valid and an oversized resource")
+	require.Len(t, req.ResourceProfiles, 2, "the request has to mix a valid and an oversized profile")
 	require.Len(t, req.ResourceProfiles[0].Resource.Attributes, 2)
-	oversized := req.ResourceProfiles[1].Resource.Attributes
-	require.Len(t, oversized, capExtraAttributes+2)
-	require.Greater(t, len(oversized), 150)
-	require.Equal(t, serviceNameKey, oversized[0].Key)
+	require.Equal(t, 1, strings.Count(string(payload), `"attributeIndices":`), "only the oversized profile has profile attributes")
+	require.Empty(t, req.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].AttributeIndices)
+
+	oversized := req.ResourceProfiles[1]
+	require.Len(t, oversized.Resource.Attributes, 2, "the extra attributes must not be on the resource")
+	require.Equal(t, serviceNameKey, oversized.Resource.Attributes[0].Key)
+	indices := oversized.ScopeProfiles[0].Profiles[0].AttributeIndices
+	require.Len(t, indices, capExtraAttributes)
+	require.Greater(t, len(oversized.Resource.Attributes)+len(indices), 150)
+
+	require.Len(t, req.Dictionary.AttributeTable, capExtraAttributes+1)
+	require.Zero(t, req.Dictionary.AttributeTable[0], "attribute_table[0] must be the empty entry")
+	keys := map[string]bool{}
+	for _, idx := range indices {
+		kv := req.Dictionary.AttributeTable[idx]
+		keys[req.Dictionary.StringTable[kv.KeyStrindex]] = true
+		require.Equal(t, "x", kv.Value.StringValue)
+	}
+	require.Len(t, keys, capExtraAttributes)
+	require.True(t, keys["integ.test.attr.000"] && keys["integ.test.attr.159"])
+	require.Equal(t, payloadStringTable, req.Dictionary.StringTable[:len(payloadStringTable)])
 }
 
 func TestParseAgentProcess(t *testing.T) {
@@ -127,4 +161,69 @@ func TestCheckPartialSuccessSurfaced(t *testing.T) {
 
 	unreadable := checkPartialSuccessSurfaced(nil, errors.New("no log"))
 	require.ErrorContains(t, unreadable.Reason, "no log")
+}
+
+const trimmedLogLine = `W! {"msg":"dropped attributes to meet limit","otelcol.component.id":"awsattributelimit/opentelemetry_profiles","otelcol.pipeline.id":"profiles/otlp","profile":"samples","dropped":25,"limit":150}`
+
+func TestCheckOversizedProfile(t *testing.T) {
+	delivered := &ProfilesAttributeCapTestRunner{done: true,
+		baseline: exporterCounts{sent: 2, found: true}, afterMixed: exporterCounts{sent: 4, found: true}}
+
+	fakeTranslatedConfig(t, limitedTranslatedConfig, nil)
+	c := delivered.checkOversizedProfile([]string{trimmedLogLine}, nil)
+	require.Equal(t, levelMust, c.level)
+	require.Equal(t, "ProfilesCap_DeliveredTrimmed", c.Name)
+	require.Equal(t, status.SUCCESSFUL, c.Status, "%v", c.Reason)
+
+	fakeTranslatedConfig(t, goodTranslatedConfig, nil)
+	c = delivered.checkOversizedProfile([]string{trimmedLogLine}, nil)
+	require.Equal(t, levelShould, c.level, "an agent without the limiter keeps the partial success expectation")
+	require.Equal(t, "ProfilesCap_PartialSuccessSurfaced", c.Name)
+
+	fakeTranslatedConfig(t, "", errors.New("no config"))
+	c = delivered.checkOversizedProfile(nil, nil)
+	require.Equal(t, levelMust, c.level)
+	require.ErrorContains(t, c.Reason, "no config")
+}
+
+func TestCheckDeliveredTrimmed(t *testing.T) {
+	partialSuccess := `W! {"msg":"Partial success response","otelcol.component.id":"otlp_http/profiles","dropped_samples":1}`
+	forcePruned := `E! {"msg":"all tiers exhausted, force-pruned protected attributes to meet limit","otelcol.component.id":"awsattributelimit/opentelemetry_profiles"}`
+	sent := func(baseline, afterMixed float64) *ProfilesAttributeCapTestRunner {
+		return &ProfilesAttributeCapTestRunner{done: true,
+			baseline: exporterCounts{sent: baseline, found: true}, afterMixed: exporterCounts{sent: afterMixed, found: true}}
+	}
+	failedSend := sent(2, 3)
+	failedSend.afterMixed.sendFailed = 1
+	unreadCounters := sent(2, 4)
+	unreadCounters.countersErr = errors.New("no self telemetry")
+
+	cases := []struct {
+		name       string
+		runner     *ProfilesAttributeCapTestRunner
+		lines      []string
+		logErr     error
+		wantReason string
+	}{
+		{"delivered trimmed", sent(2, 4), []string{trimmedLogLine}, nil, ""},
+		{"not trimmed", sent(2, 4), nil, nil, "does not show the oversized profile being trimmed"},
+		{"rejected by the backend", sent(2, 4), []string{trimmedLogLine, partialSuccess}, nil, "Partial success response"},
+		{"protected attributes removed", sent(2, 4), []string{forcePruned}, nil, "force-pruned"},
+		{"send failed", failedSend, []string{trimmedLogLine}, nil, "1 send failures for the mixed request"},
+		{"not sent", sent(2, 3), []string{trimmedLogLine}, nil, "sent counter rose by 1"},
+		{"counters unreadable", unreadCounters, []string{trimmedLogLine}, nil, "no self telemetry"},
+		{"log unreadable", sent(2, 4), nil, errors.New("no log"), "no log"},
+		{"sequence unfinished", &ProfilesAttributeCapTestRunner{}, []string{trimmedLogLine}, nil, "did not finish"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := c.runner.checkDeliveredTrimmed(c.lines, c.logErr)
+			if c.wantReason == "" {
+				require.Equal(t, status.SUCCESSFUL, r.Status, "%v", r.Reason)
+				return
+			}
+			require.Equal(t, status.FAILED, r.Status)
+			require.ErrorContains(t, r.Reason, c.wantReason)
+		})
+	}
 }
