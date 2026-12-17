@@ -24,6 +24,8 @@ const (
 	NoLogTypeFound = "NoLogTypeFound"
 )
 
+var getLogEventsPageInterval = 200 * time.Millisecond
+
 // DeleteLogGroupAndStream cleans up a log group and stream by name. This gracefully handles
 // ResourceNotFoundException errors from calling the APIs
 func DeleteLogGroupAndStream(logGroupName, logStreamName string) {
@@ -122,6 +124,7 @@ func GetLogsSince(logGroup, logStream string, since, until *time.Time) ([]types.
 	for {
 		if nextToken != nil {
 			params.NextToken = nextToken
+			time.Sleep(getLogEventsPageInterval)
 		}
 		output, err := CwlClient.GetLogEvents(ctx, params)
 

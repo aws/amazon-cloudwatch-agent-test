@@ -94,7 +94,7 @@ func ConfigureAWSClients(region string) error {
 	StsClient = sts.NewFromConfig(awsCfg)
 	ImdsClient = imds.NewFromConfig(awsCfg)
 	CwmClient = cloudwatch.NewFromConfig(awsCfg)
-	CwlClient = cloudwatchlogs.NewFromConfig(awsCfg)
+	CwlClient = newCwlClient(awsCfg)
 	DynamodbClient = dynamodb.NewFromConfig(awsCfg)
 	S3Client = s3.NewFromConfig(awsCfg)
 	CloudformationClient = cloudformation.NewFromConfig(awsCfg)
