@@ -6,6 +6,7 @@
 package profiles
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -66,6 +67,11 @@ type ProfilesTestRunner struct {
 	defaultNameAfter  exporterCounts
 	defaultNameErr    error
 	defaultNameRead   bool
+
+	dropOriginalPayload    bool
+	dropOriginalPayloadErr error
+	halfSetSent            bool
+	halfSetErr             error
 }
 
 var _ test_runner.ITestRunner = (*ProfilesTestRunner)(nil)
@@ -94,6 +100,7 @@ func (t *ProfilesTestRunner) pushProfiles() {
 		}
 	}
 	t.findMetricsExporter()
+	t.findDropOriginalPayload()
 
 	t.mu.Lock()
 	t.pushStart = time.Now()
@@ -120,6 +127,9 @@ func (t *ProfilesTestRunner) pushProfiles() {
 				t.mu.Unlock()
 			}
 			t.pushOnce()
+			if tick == halfSetPayloadTick {
+				t.pushHalfSetOriginalPayload()
+			}
 		}
 	}
 }
@@ -133,6 +143,34 @@ func (t *ProfilesTestRunner) findMetricsExporter() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.metricsExporter, t.metricsConfigErr = id, err
+}
+
+func (t *ProfilesTestRunner) findDropOriginalPayload() {
+	found, err := profilesPipelineHasProcessor(dropOriginalPayloadProcessorType)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.dropOriginalPayload, t.dropOriginalPayloadErr = found, err
+}
+
+// An agent without the processor forwards the profile unchanged and the backend rejects it, which
+// would fail the export health checks of agents that do not clear the fields yet.
+func (t *ProfilesTestRunner) pushHalfSetOriginalPayload() {
+	t.mu.Lock()
+	send := t.dropOriginalPayload && t.dropOriginalPayloadErr == nil
+	t.mu.Unlock()
+	if !send {
+		return
+	}
+	var errs []error
+	for _, f := range halfSetOriginalPayloadFields {
+		if err := postProfiles(buildHalfSetOriginalPayload(t.serviceName+"-original-payload", t.env.InstanceId, f.key, f.value)); err != nil {
+			errs = append(errs, fmt.Errorf("%s only: %w", f.key, err))
+		}
+	}
+	err := errors.Join(errs...)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.halfSetSent, t.halfSetErr = true, err
 }
 
 func readOtherSignals(metricsExporter string) otherSignalsSnapshot {
@@ -223,6 +261,7 @@ func (t *ProfilesTestRunner) Validate() status.TestGroupResult {
 		t.validateExporterHealth(),
 		t.validateExporterDelivery(),
 		t.validateDefaultServiceName(),
+		t.validateOriginalPayloadDropped(),
 		t.validateOtherSignalsUnaffected(),
 	}
 	for _, r := range results {
@@ -418,6 +457,24 @@ func defaultServiceNameError(before, after exporterCounts, exportFailure string)
 		return fmt.Errorf("payload without service.name: %.0f samples failed to send while the regular pushes were delivered, so the default service.name fallback may not have been applied; %s", failedDelta, cause)
 	}
 	return fmt.Errorf("payload without service.name: %.0f samples failed to send, as did the regular pushes (sent %.0f, failed %.0f before it), so the export itself is failing; %s", failedDelta, before.sent, before.sendFailed, cause)
+}
+
+func (t *ProfilesTestRunner) validateOriginalPayloadDropped() status.TestResult {
+	lines, logErr := profilesLogLines()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sendErr := t.halfSetErr
+	if !t.halfSetSent {
+		sendErr = fmt.Errorf("it was never sent")
+	}
+	var countsErr error
+	switch {
+	case !t.exporterRead:
+		countsErr = fmt.Errorf("exporter self telemetry was never read")
+	case t.exporterErr != nil:
+		countsErr = fmt.Errorf("reading exporter self telemetry: %w", t.exporterErr)
+	}
+	return originalPayloadDroppedResult(t.dropOriginalPayload, t.dropOriginalPayloadErr, sendErr, countsErr, t.exporterCounts, t.pushAccepted, lines, logErr)
 }
 
 func missingTransports(accepted map[string]int) error {

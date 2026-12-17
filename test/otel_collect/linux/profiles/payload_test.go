@@ -17,6 +17,8 @@ func TestBuildProfilesPayloadServiceName(t *testing.T) {
 	withName := buildProfilesPayload("svc-1", "i-0")
 	require.True(t, json.Valid(withName))
 	require.Contains(t, string(withName), `"service.name"`)
+	require.NotContains(t, string(withName), `"attributeTable"`)
+	require.NotContains(t, string(withName), `"attributeIndices"`)
 
 	withoutName := buildProfilesPayload("", "i-0")
 	require.True(t, json.Valid(withoutName))

@@ -30,6 +30,10 @@ const (
 
 	capWarmupPushes     = 2
 	capSubsequentPushes = 3
+
+	capMixedRequestSamples = 2
+
+	attributesTrimmedLogText = "dropped attributes to meet limit"
 )
 
 type checkLevel string
@@ -155,12 +159,14 @@ func (t *ProfilesAttributeCapTestRunner) readCounters() (exporterCounts, error) 
 }
 
 func buildAttributeCapPayload(serviceName, instanceID string, extra int) []byte {
-	valid := []resourceAttr{attr(serviceNameKey, serviceName), attr("instance_id", instanceID)}
-	oversized := []resourceAttr{attr(serviceNameKey, serviceName+"-oversized"), attr("instance_id", instanceID)}
+	valid := profileAttrs{resource: []resourceAttr{attr(serviceNameKey, serviceName), attr("instance_id", instanceID)}}
+	oversized := profileAttrs{resource: []resourceAttr{attr(serviceNameKey, serviceName+"-oversized"), attr("instance_id", instanceID)}}
+	// The extra attributes are profile attributes because the agent's attribute limiter can always drop
+	// those. With the extras on the resource it has to remove resource attributes, service.name among them.
 	for i := 0; i < extra; i++ {
-		oversized = append(oversized, attr(fmt.Sprintf("integ.test.attr.%03d", i), "x"))
+		oversized.profile = append(oversized.profile, attr(fmt.Sprintf("integ.test.attr.%03d", i), "x"))
 	}
-	return buildResourceProfilesPayload(valid, oversized)
+	return buildProfileAttrsPayload(valid, oversized)
 }
 
 func (t *ProfilesAttributeCapTestRunner) Validate() status.TestGroupResult {
@@ -185,7 +191,7 @@ func (t *ProfilesAttributeCapTestRunner) capChecks() []capCheck {
 		{t.checkMixedAccepted(), levelMust},
 		{t.checkAgentStaysUp(), levelMust},
 		{t.checkSubsequentDelivery(), levelMust},
-		{checkPartialSuccessSurfaced(logLines, logErr), levelShould},
+		t.checkOversizedProfile(logLines, logErr),
 	}
 	if t.countersErr == nil && t.done {
 		log.Printf("[ProfilesCap] counters sent/failed: baseline %.0f/%.0f, after mixed %.0f/%.0f, final %.0f/%.0f",
@@ -244,6 +250,50 @@ func (t *ProfilesAttributeCapTestRunner) checkSubsequentDelivery() status.TestRe
 			profilesExporterID, t.final.sendFailed-t.afterMixed.sendFailed, t.afterMixed.sendFailed, t.final.sendFailed, t.final.sent)
 	case t.final.sent <= t.afterMixed.sent:
 		r.Reason = fmt.Errorf("sent counter did not rise after the mixed request (%.0f -> %.0f, %d pushes accepted)", t.afterMixed.sent, t.final.sent, t.subsequentAccepted)
+	default:
+		r.Status = status.SUCCESSFUL
+	}
+	return r
+}
+
+// An agent without the attribute limiter in its profiles pipeline exports the oversized profile as it
+// is and the backend rejects it, so trimmed delivery is required only from an agent that has the limiter.
+func (t *ProfilesAttributeCapTestRunner) checkOversizedProfile(lines []string, logErr error) capCheck {
+	limited, err := profilesPipelineHasProcessor(attributeLimitProcessorType)
+	switch {
+	case err != nil:
+		return capCheck{status.TestResult{Name: "ProfilesCap_DeliveredTrimmed", Status: status.FAILED, Reason: err}, levelMust}
+	case limited:
+		return capCheck{t.checkDeliveredTrimmed(lines, logErr), levelMust}
+	default:
+		return capCheck{checkPartialSuccessSurfaced(lines, logErr), levelShould}
+	}
+}
+
+func (t *ProfilesAttributeCapTestRunner) checkDeliveredTrimmed(lines []string, logErr error) status.TestResult {
+	r := status.TestResult{Name: "ProfilesCap_DeliveredTrimmed", Status: status.FAILED}
+	var trimmed bool
+	for _, line := range lines {
+		trimmed = trimmed || strings.Contains(line, attributesTrimmedLogText)
+	}
+	problems := profilesExportProblems(lines)
+	switch {
+	case !t.done:
+		r.Reason = fmt.Errorf("push sequence did not finish before the agent stopped")
+	case t.countersErr != nil:
+		r.Reason = fmt.Errorf("reading exporter self telemetry: %w", t.countersErr)
+	case logErr != nil:
+		r.Reason = logErr
+	case t.afterMixed.sendFailed > t.baseline.sendFailed:
+		r.Reason = fmt.Errorf("%s: %.0f send failures for the mixed request (baseline %.0f -> afterMixed %.0f)",
+			profilesExporterID, t.afterMixed.sendFailed-t.baseline.sendFailed, t.baseline.sendFailed, t.afterMixed.sendFailed)
+	case t.afterMixed.sent < t.baseline.sent+capMixedRequestSamples:
+		r.Reason = fmt.Errorf("sent counter rose by %.0f for the mixed request, want %d (baseline %.0f -> afterMixed %.0f)",
+			t.afterMixed.sent-t.baseline.sent, capMixedRequestSamples, t.baseline.sent, t.afterMixed.sent)
+	case len(problems) > 0:
+		r.Reason = fmt.Errorf("agent log reports profiles export problems:\n%s", strings.Join(problems, "\n"))
+	case !trimmed:
+		r.Reason = fmt.Errorf("no %q line: the agent log does not show the oversized profile being trimmed", attributesTrimmedLogText)
 	default:
 		r.Status = status.SUCCESSFUL
 	}

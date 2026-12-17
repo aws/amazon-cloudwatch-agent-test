@@ -6,6 +6,8 @@
 package profiles
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,6 +33,56 @@ service:
       processors: [resourcedetection/opentelemetry, transform/identity]
       exporters: [otlp_http/profiles]
 `
+
+const limitedTranslatedConfig = `
+service:
+  pipelines:
+    metrics/otlp:
+      processors: [awsattributelimit/opentelemetry_metrics]
+    profiles/otlp:
+      receivers: [otlp/http_127_0_0_1_4318]
+      processors: [transform/otlp_scope, resource_detection/opentelemetry, transform/identity, awsattributelimit/opentelemetry_profiles]
+      exporters: [otlp_http/profiles]
+`
+
+func fakeTranslatedConfig(t *testing.T, content string, err error) {
+	t.Helper()
+	orig := runCommand
+	t.Cleanup(func() { runCommand = orig })
+	runCommand = func(string) (string, error) { return content, err }
+}
+
+func TestProfilesPipelineHasProcessor(t *testing.T) {
+	fakeTranslatedConfig(t, goodTranslatedConfig, nil)
+	for _, typ := range []string{attributeLimitProcessorType, dropOriginalPayloadProcessorType} {
+		found, err := profilesPipelineHasProcessor(typ)
+		require.NoError(t, err)
+		require.False(t, found, typ)
+	}
+
+	fakeTranslatedConfig(t, limitedTranslatedConfig, nil)
+	found, err := profilesPipelineHasProcessor(attributeLimitProcessorType)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	fakeTranslatedConfig(t, strings.Replace(limitedTranslatedConfig, ", awsattributelimit/opentelemetry_profiles", "", 1), nil)
+	found, err = profilesPipelineHasProcessor(attributeLimitProcessorType)
+	require.NoError(t, err)
+	require.False(t, found, "a limiter in the metrics pipeline does not limit profiles")
+
+	fakeTranslatedConfig(t, strings.Replace(goodTranslatedConfig, "processors: [resourcedetection/opentelemetry,", "processors: [droporiginalpayload, resourcedetection/opentelemetry,", 1), nil)
+	found, err = profilesPipelineHasProcessor(dropOriginalPayloadProcessorType)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	fakeTranslatedConfig(t, "service:\n  pipelines:\n    metrics/otlp: {}\n", nil)
+	_, err = profilesPipelineHasProcessor(dropOriginalPayloadProcessorType)
+	require.ErrorContains(t, err, "no profiles/otlp pipeline")
+
+	fakeTranslatedConfig(t, "", errors.New("no config"))
+	_, err = profilesPipelineHasProcessor(attributeLimitProcessorType)
+	require.ErrorContains(t, err, "no config")
+}
 
 func TestProfilesPipelineInvariantsPass(t *testing.T) {
 	p, err := parseProfilesPipeline([]byte(goodTranslatedConfig))

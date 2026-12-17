@@ -57,6 +57,16 @@ func profilesExporterLogProblem(line string) bool {
 	return strings.Contains(line, partialSuccessLogText)
 }
 
+func profilesExportProblems(lines []string) []string {
+	var problems []string
+	for _, line := range lines {
+		if profilesExporterLogProblem(line) {
+			problems = append(problems, line)
+		}
+	}
+	return problems
+}
+
 func resetAgentLog() {
 	common.RecreateAgentLogfile(common.AgentLogFile)
 	if _, err := common.RunCommand("sudo test -e " + common.AgentLogFile); err == nil {
