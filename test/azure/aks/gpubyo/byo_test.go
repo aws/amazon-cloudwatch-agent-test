@@ -139,7 +139,7 @@ func TestBYOExporterFailedBeforeDriver(t *testing.T) {
 	b := gt.baseline
 	require.NotEmpty(t, b["pod-name"], "the exporter pod was not created before the driver was installed")
 	require.Contains(t, b["log-line"], "ERROR_LIBRARY_NOT_FOUND", "the exporter log before the driver was installed")
-	require.Contains(t, b["log-line"], "libnvidia-ml", "the exporter log before the driver was installed")
+	require.Contains(t, b["log-line"], "NVML", "the exporter log before the driver was installed")
 	restarts, err := strconv.Atoi(b["restart-count"])
 	require.NoError(t, err, "restart-count %q", b["restart-count"])
 	require.GreaterOrEqual(t, restarts, 1, "the exporter should have restarted at least once before the driver existed")
