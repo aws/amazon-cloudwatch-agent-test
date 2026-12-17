@@ -14,7 +14,8 @@ import (
 
 const (
 	cwlRetryMaxAttempts = 10
-	cwlRetryMaxBackoff  = 20 * time.Second
+	// Worst case about 2 minutes per fully throttled call.
+	cwlRetryMaxBackoff = 20 * time.Second
 )
 
 // noRetryQuota disables the client-wide retry quota.
@@ -26,14 +27,12 @@ func (noRetryQuota) GetToken(context.Context, uint) (func() error, error) {
 
 func (noRetryQuota) AddTokens(uint) error { return nil }
 
-func newCwlRetryer(optFns ...func(*retry.StandardOptions)) aws.Retryer {
-	return retry.NewStandard(append([]func(*retry.StandardOptions){
-		func(o *retry.StandardOptions) {
-			o.MaxAttempts = cwlRetryMaxAttempts
-			o.MaxBackoff = cwlRetryMaxBackoff
-			o.RateLimiter = noRetryQuota{}
-		},
-	}, optFns...)...)
+func newCwlRetryer() aws.Retryer {
+	return retry.NewStandard(func(o *retry.StandardOptions) {
+		o.MaxAttempts = cwlRetryMaxAttempts
+		o.MaxBackoff = cwlRetryMaxBackoff
+		o.RateLimiter = noRetryQuota{}
+	})
 }
 
 func newCwlClient(cfg aws.Config, optFns ...func(*cloudwatchlogs.Options)) *cloudwatchlogs.Client {

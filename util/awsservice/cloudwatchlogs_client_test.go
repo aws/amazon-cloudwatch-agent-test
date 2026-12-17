@@ -5,6 +5,7 @@ package awsservice
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -46,8 +47,36 @@ func newTestCwlClient(endpoint string) *cloudwatchlogs.Client {
 
 func TestCwlClientRetryerConfig(t *testing.T) {
 	client := newCwlClient(aws.Config{Region: "us-west-2", Credentials: testCreds})
-	if got := client.Options().Retryer.MaxAttempts(); got != cwlRetryMaxAttempts {
+	retryer := client.Options().Retryer
+	if got := retryer.MaxAttempts(); got != cwlRetryMaxAttempts {
 		t.Fatalf("expected %d max attempts, got %d", cwlRetryMaxAttempts, got)
+	}
+	delay, err := retryer.RetryDelay(cwlRetryMaxAttempts-1, errors.New("throttled"))
+	if err != nil {
+		t.Fatalf("RetryDelay: %v", err)
+	}
+	if delay != cwlRetryMaxBackoff {
+		t.Fatalf("expected the last retry delay to be %v, got %v", cwlRetryMaxBackoff, delay)
+	}
+}
+
+func TestCwlClientRetryQuotaDisabled(t *testing.T) {
+	const calls = 15
+	srv, requests := newThrottlingServer(t, calls*cwlRetryMaxAttempts, `{}`)
+	client := newTestCwlClient(srv.URL)
+
+	for i := 0; i < calls; i++ {
+		_, err := client.GetLogEvents(context.Background(), &cloudwatchlogs.GetLogEventsInput{
+			LogGroupName:  aws.String("group"),
+			LogStreamName: aws.String("stream"),
+		})
+		var maxAttempts *retry.MaxAttemptsError
+		if !errors.As(err, &maxAttempts) {
+			t.Fatalf("call %d: expected attempt exhaustion, got %v", i+1, err)
+		}
+	}
+	if got := requests.Load(); got != calls*cwlRetryMaxAttempts {
+		t.Fatalf("expected %d requests, got %d", calls*cwlRetryMaxAttempts, got)
 	}
 }
 
