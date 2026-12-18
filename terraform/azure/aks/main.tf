@@ -1524,6 +1524,11 @@ resource "null_resource" "integration_test" {
           echo "--- $pod: started at / detections that reported azure.vm ---"
           $k get "$pod" -o jsonpath='{.status.startTime}{"\n"}' || true
           $k logs "$pod" --tail=-1 | grep 'detected resource information' | grep -c '"cloud.platform":"azure.vm"' || true
+          echo "--- $pod: what each pipeline detected (pipeline, platform, provider, vm size) ---"
+          $k logs "$pod" --tail=-1 | grep 'detected resource information' \
+            | sed -E 's/.*"otelcol.pipeline.id":"([^"]*)".*"resource":(.*)/\1 \2/' \
+            | sed -E 's/"(azure.resourcegroup.name|azure.vm.name|azure.vm.scaleset.name|cloud.account.id|host.id|host.name)":"[^"]*",?//g' \
+            | sort | uniq -c || true
           echo "--- $pod: resource detection, Azure metadata and errors ---"
           $k logs "$pod" --tail=-1 | grep -iE 'resourcedetection|detector|azure|aks|imds|metadata|cloud\.platform|error|warn' | tail -n 80 || true
         done
