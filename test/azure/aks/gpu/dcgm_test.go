@@ -56,6 +56,7 @@ func TestDCGMAKSResourceAttributes(t *testing.T) {
 	forEachPoolMetric(t, func(t *testing.T, pool, metricName string, results []otelmetrics.MetricResult) {
 		for _, r := range results {
 			res := r.Labels.Resource
+			logIfIncomplete(t, r)
 			require.Equal(t, "azure", res["cloud.provider"], "%s on %s: cloud.provider", metricName, pool)
 			require.Equal(t, "azure.aks", res["cloud.platform"], "%s on %s: cloud.platform", metricName, pool)
 			require.Equal(t, env.AKSClusterName, res["k8s.cluster.name"], "%s on %s: k8s.cluster.name", metricName, pool)
@@ -73,6 +74,7 @@ func TestDCGMHostAttributes(t *testing.T) {
 	forEachPoolMetric(t, func(t *testing.T, pool, metricName string, results []otelmetrics.MetricResult) {
 		for _, r := range results {
 			res := r.Labels.Resource
+			logIfIncomplete(t, r)
 			require.Equal(t, env.AzureVMSize, res["azure.vm.size"], "%s on %s: azure.vm.size", metricName, pool)
 			require.NotEmpty(t, res["host.id"], "%s on %s: host.id", metricName, pool)
 			require.Equal(t, res["k8s.node.name"], res["host.name"], "%s on %s: host.name should equal k8s.node.name", metricName, pool)

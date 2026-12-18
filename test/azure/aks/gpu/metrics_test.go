@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -171,4 +172,18 @@ func forEachPoolMetric(t *testing.T, fn func(t *testing.T, pool, metricName stri
 func TestDCGMMetricsPresent(t *testing.T) {
 	t.Parallel()
 	forEachPoolMetric(t, func(*testing.T, string, string, []otelmetrics.MetricResult) {})
+}
+
+// logIfIncomplete prints the whole resource of a series that is missing a cloud attribute, with its timestamp
+// and datapoint labels, so a failure says which series (which agent pod, which scrape path) lacks the
+// detected attributes instead of naming only the first empty one.
+func logIfIncomplete(t *testing.T, r otelmetrics.MetricResult) {
+	t.Helper()
+	res := r.Labels.Resource
+	for _, k := range []string{"cloud.provider", "cloud.platform", "cloud.region", "azure.resourcegroup.name", "azure.vm.size", "host.id"} {
+		if res[k] == "" {
+			t.Logf("series %s at %s has no %s: resource=%v datapoint=%v", r.MetricName, r.Timestamp.UTC().Format(time.RFC3339), k, res, r.Labels.Datapoint)
+			return
+		}
+	}
 }
