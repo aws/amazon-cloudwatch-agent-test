@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -87,6 +88,7 @@ func TestDCGMDeviceAndIdentityAttributes(t *testing.T) {
 				require.False(t, has, "%s datapoint %s should be removed", md.Name, key)
 			}
 
+			logIfIncomplete(t, r)
 			require.Equal(t, "azure", res["cloud.provider"], "%s cloud.provider", md.Name)
 			require.Equal(t, "azure.aks", res["cloud.platform"], "%s cloud.platform", md.Name)
 			require.Equal(t, env.AKSClusterName, res["k8s.cluster.name"], "%s k8s.cluster.name", md.Name)
@@ -221,4 +223,18 @@ func TestDCGMNoDuplicateSeries(t *testing.T) {
 	pinned, err := client.Query(context.Background(), promql)
 	require.NoError(t, err, "querying pinned DCGM_FI_DEV_GPU_UTIL")
 	require.Len(t, pinned, 1, "expected exactly 1 series for DCGM_FI_DEV_GPU_UTIL{node=%s,UUID=%s}", node, uuid)
+}
+
+// logIfIncomplete prints the whole resource of a series that is missing a cloud attribute, with its timestamp
+// and datapoint labels, so a failure says which series (which agent pod, which scrape path) lacks the
+// detected attributes instead of naming only the first empty one.
+func logIfIncomplete(t *testing.T, r otelmetrics.MetricResult) {
+	t.Helper()
+	res := r.Labels.Resource
+	for _, k := range []string{"cloud.provider", "cloud.platform", "cloud.region", "azure.resourcegroup.name", "azure.vm.size", "host.id"} {
+		if res[k] == "" {
+			t.Logf("series %s at %s has no %s: resource=%v datapoint=%v", r.MetricName, r.Timestamp.UTC().Format(time.RFC3339), k, res, r.Labels.Datapoint)
+			return
+		}
+	}
 }
