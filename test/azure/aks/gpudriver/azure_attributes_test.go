@@ -13,8 +13,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
 
 // TestDCGMAKSResourceAttributes validates the azure.aks resource attributes on DCGM metrics.
@@ -29,6 +32,7 @@ func TestDCGMAKSResourceAttributes(t *testing.T) {
 			require.NotEmpty(t, results, "%s not available (no GPU nodes?)", metricName)
 			for _, r := range results {
 				res := r.Labels.Resource
+				logIfIncomplete(t, r)
 				require.Equal(t, "azure", res["cloud.provider"], "%s cloud.provider", metricName)
 				require.Equal(t, "azure.aks", res["cloud.platform"], "%s cloud.platform", metricName)
 				require.Equal(t, env.AKSClusterName, res["k8s.cluster.name"], "%s k8s.cluster.name", metricName)
@@ -61,6 +65,7 @@ func TestDCGMHostAttributes(t *testing.T) {
 			require.NotEmpty(t, poolResults, "No DCGM_FI_DEV_GPU_UTIL results from %s node", ng.Pool)
 			for _, r := range poolResults {
 				res := r.Labels.Resource
+				logIfIncomplete(t, r)
 				require.Equal(t, wantSize, res["azure.vm.size"], "%s azure.vm.size", ng.Pool)
 				require.NotEmpty(t, res["host.id"], "%s host.id", ng.Pool)
 				require.Equal(t, res["k8s.node.name"], res["host.name"], "%s host.name should equal k8s.node.name", ng.Pool)
@@ -97,5 +102,27 @@ func TestDCGMScrapePath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// logIfIncomplete prints the whole resource of a series that lacks a cloud attribute or reports a platform
+// other than azure.aks (azure.vm means the aks detector returned nothing and only the azure one worked),
+// with its timestamp and datapoint labels, so a failure says which series (which agent pod, which scrape
+// path) has the wrong detected attributes instead of naming only the first one.
+func logIfIncomplete(t *testing.T, r otelmetrics.MetricResult) {
+	t.Helper()
+	res := r.Labels.Resource
+	problem := ""
+	for _, k := range []string{"cloud.provider", "cloud.platform", "cloud.region", "azure.resourcegroup.name", "azure.vm.size", "host.id"} {
+		if res[k] == "" {
+			problem = "no " + k
+			break
+		}
+	}
+	if problem == "" && res["cloud.platform"] != "azure.aks" {
+		problem = "cloud.platform " + res["cloud.platform"] + " instead of azure.aks"
+	}
+	if problem != "" {
+		t.Logf("series %s at %s has %s: resource=%v datapoint=%v", r.MetricName, r.Timestamp.UTC().Format(time.RFC3339), problem, res, r.Labels.Datapoint)
 	}
 }
