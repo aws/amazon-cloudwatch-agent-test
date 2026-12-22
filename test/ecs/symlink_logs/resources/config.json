@@ -23,6 +23,19 @@
             "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
             "log_stream_name": "refused",
             "retention_in_days": 1
+          },
+          {
+            "file_path": "/data/rot/app.log.*",
+            "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
+            "log_stream_name": "rotated",
+            "retention_in_days": 1,
+            "auto_removal": true
+          },
+          {
+            "file_path": "/data/status.log",
+            "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
+            "log_stream_name": "status",
+            "retention_in_days": 1
           }
         ]
       }
