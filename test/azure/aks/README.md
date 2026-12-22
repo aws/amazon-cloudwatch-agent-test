@@ -56,7 +56,6 @@ terraform destroy   # same -var flags
 ## Known follow-ups
 
 - `helm_chart_repo` defaults to `https://github.com/aws-observability/helm-charts.git`. The GPU suites need aws-observability/helm-charts#387 (DCGM on AKS); until it is released they only pass against a chart that carries it, for example `-var helm_chart_repo=<fork url> -var helm_chart_branch=<branch>`.
-- `dcgmExporter.image.tag` is pinned to `4.6.1-4.8.4-distroless` in all three GPU suites. Remove it when the chart default works on AKS.
 - `dcgmExporter.profiling` is `auto` in the `gpu` suite (the chart's exporter leaves out the `DCGM_FI_PROF_*` fields and the agent scrapes AKS's host exporter for them) and `enabled` in `gpudriver` and `gpubyo` (nothing else on the nodes runs DCGM).
 - `gpubyo` installs the chart first, records the exporter's pre-driver failure (`ERROR_LIBRARY_NOT_FOUND`) in the ConfigMap `byo-baseline`, then installs NVIDIA's `gpu-operator` (`gpu_operator_version`, default `v26.7.3`, NRI plugin on) and waits for the same exporter pod to become Ready (ConfigMap `byo-recovery`). The chart value `dcgmExporter.podAnnotations` carries the annotation the NRI plugin needs. The NRI plugin is not generally available upstream, so this recipe may change with the operator version.
 - Not ported from EKS: multi-GPU, `gpu_dra`, `gpu_filters`, `performance`.

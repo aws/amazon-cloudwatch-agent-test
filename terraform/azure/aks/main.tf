@@ -259,8 +259,6 @@ locals {
       # "auto" is the chart default on AKS: the chart's exporter leaves the profiling fields out, because
       # AKS's host exporter holds the GPU's profiling counters, and the agent scrapes that exporter for them.
       "dcgmExporter.profiling" = "auto"
-      # TEMPORARY, same pin as gpudriver (see there): the chart's exporter now runs on this pool too.
-      "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
     }
     "./test/azure/aks/gpudriver" = {
       "containerInsights.enabled"     = "false"
@@ -269,10 +267,6 @@ locals {
       # Nothing else on these nodes runs DCGM, so the exporter can hold the profiling counters and serve
       # the DCGM_FI_PROF_* fields itself. On AKS the chart default (auto) leaves them out.
       "dcgmExporter.profiling" = "enabled"
-      # TEMPORARY: pin the chart's exporter image. The chart on upstream main defaults to 4.7.0-4.9.0-distroless,
-      # whose pods crash at start with "read config file /etc/dcgm-exporter/config.yaml: no such file" (run
-      # 44269601040, operator 3.8.1). Remove this once the chart and operator agree on the exporter.
-      "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
     }
     # Same as gpudriver: nothing but the chart's exporter runs DCGM on the node, so it serves the profiling
     # fields itself. The annotation the NRI plugin needs is in local.byo_values_yaml (helm_release.values).
@@ -281,8 +275,6 @@ locals {
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
       "dcgmExporter.profiling"        = "enabled"
-      # TEMPORARY, same pin as gpudriver (see there).
-      "dcgmExporter.image.tag" = "4.6.1-4.8.4-distroless"
     }
   }
 
