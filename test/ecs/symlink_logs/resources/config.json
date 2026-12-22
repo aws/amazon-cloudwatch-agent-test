@@ -1,0 +1,32 @@
+{
+  "agent": {
+    "debug": true
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/data/file-link.log",
+            "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
+            "log_stream_name": "file-link",
+            "retention_in_days": 1
+          },
+          {
+            "file_path": "/data/app/directory-link.log",
+            "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
+            "log_stream_name": "directory-link",
+            "retention_in_days": 1
+          },
+          {
+            "file_path": "/data/refused.log",
+            "log_group_name": "/cwagent-integ-test/symlink-logs/${cluster_name}",
+            "log_stream_name": "refused",
+            "retention_in_days": 1
+          }
+        ]
+      }
+    },
+    "force_flush_interval": 5
+  }
+}

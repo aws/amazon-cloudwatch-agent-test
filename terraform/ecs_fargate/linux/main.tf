@@ -35,6 +35,7 @@ locals {
 data "template_file" "cwagent_config" {
   template = file(local.cwagent_config)
   vars = {
+    cluster_name = aws_ecs_cluster.cluster.name
   }
 }
 
@@ -82,6 +83,13 @@ resource "aws_ecs_task_definition" "cwagent_task_definition" {
   requires_compatibilities = ["FARGATE"]
   container_definitions    = data.template_file.cwagent_container_definitions.rendered
   depends_on               = [aws_cloudwatch_log_group.log_group]
+  # Task-scoped empty volume shared by the agent and the log-writer container in
+  # test/ecs/symlink_logs/resources/ecs_taskdef.tpl. The agent image has no shell,
+  # so a separate container creates the files and symlinks the agent tails.
+  # Other tests' task definitions do not mount it.
+  volume {
+    name = "symlink_logs"
+  }
 }
 
 resource "aws_ecs_service" "cwagent_service" {
