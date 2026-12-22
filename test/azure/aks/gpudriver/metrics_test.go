@@ -39,7 +39,6 @@ var dcgmMetrics = []otelmetrics.MetricDefinition{
 	{Name: "DCGM_FI_DEV_FB_USED_PERCENT", MetricType: "gauge", Scope: otelmetrics.ScopePod},
 	{Name: "DCGM_FI_DEV_GPU_TEMP_SHUTDOWN_CELSIUS", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "Cel"},
 	{Name: "DCGM_FI_DEV_GPU_TEMP_SLOWDOWN_CELSIUS", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "Cel"},
-	{Name: "DCGM_FI_DEV_MEMORY_TEMP", MetricType: "gauge", Scope: otelmetrics.ScopePod},
 	// clocks and energy
 	{Name: "DCGM_FI_DEV_MEM_CLOCK", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "MHz"},
 	{Name: "DCGM_FI_DEV_SM_CLOCK", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "MHz"},
