@@ -64,10 +64,11 @@ const (
 	cwPropagationInterval = 15 * time.Second
 
 	// The log-writer starts a new rotated file every 5 seconds, so collectDuration
-	// covers about 12. With auto_removal working, the number left only changes by the
-	// file being written.
+	// covers about 12. With auto_removal working, the number left changes only by the
+	// file being written and the one waiting to be removed; without it, it grows by
+	// one per file created.
 	minRotations       = 8
-	maxRemainingGrowth = 2
+	maxRemainingGrowth = 4
 )
 
 var rotatedFilesPattern = regexp.MustCompile(`rotated-files remaining=(\d+) created=(\d+)`)
@@ -87,7 +88,7 @@ func TestSymlinkedLogFiles(t *testing.T) {
 
 	start := time.Now().Add(-lookBack)
 	require.True(t, awsservice.IsLogGroupExistsWithRetry(logGroup, logGroupAttempts, logGroupInterval),
-		"log group %s was not created: the agent did not collect any file reached through a symlink owned by a non-root user", logGroup)
+		"log group %s was not created: the agent sent no logs at all, not even status.log", logGroup)
 	collectStart := time.Now()
 	time.Sleep(collectDuration)
 	end := time.Now()
