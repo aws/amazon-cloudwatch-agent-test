@@ -1,0 +1,38 @@
+{
+  "agent": {
+    "debug": true
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/log-symlinks/plain.log",
+            "log_group_name": "/cwagent-integ-test/log-symlinks/{instance_id}",
+            "log_stream_name": "plain",
+            "retention_in_days": 1
+          },
+          {
+            "file_path": "/var/log/log-symlinks/links/file.log",
+            "log_group_name": "/cwagent-integ-test/log-symlinks/{instance_id}",
+            "log_stream_name": "file-link",
+            "retention_in_days": 1
+          },
+          {
+            "file_path": "/var/log/log-symlinks/dir/indir.log",
+            "log_group_name": "/cwagent-integ-test/log-symlinks/{instance_id}",
+            "log_stream_name": "dir-link",
+            "retention_in_days": 1
+          },
+          {
+            "file_path": "/var/log/log-symlinks/links/mismatch.log",
+            "log_group_name": "/cwagent-integ-test/log-symlinks/{instance_id}",
+            "log_stream_name": "owner-mismatch",
+            "retention_in_days": 1
+          }
+        ]
+      }
+    },
+    "force_flush_interval": 5
+  }
+}
