@@ -391,6 +391,7 @@ var testTypeToTestConfig = map[string][]testConfig{
 	},
 	"ecs_fargate": {
 		{testDir: "./test/ecs/service_discovery"},
+		{testDir: "./test/ecs/symlink_logs"},
 	},
 	"ecs_ec2_daemon": {
 		{
