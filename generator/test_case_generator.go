@@ -421,6 +421,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 			testDir: "./test/log_placeholders",
 			targets: map[string]map[string]struct{}{"metadataEnabled": {"enabled": {}}},
 		},
+		{
+			testDir: "./test/log_symlinks",
+			targets: map[string]map[string]struct{}{"metadataEnabled": {"enabled": {}}},
+		},
 	},
 	"eks_addon": {
 		{

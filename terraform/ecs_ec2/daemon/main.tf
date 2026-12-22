@@ -190,6 +190,13 @@ resource "aws_ecs_task_definition" "cwagent_task_definition" {
   volume {
     name = "log_placeholders"
   }
+
+  # Task-scoped empty volume shared by the agent and the log-writer container in
+  # test/log_symlinks/ecs_resources/ec2_launch/daemon/ecs_taskdef.tpl, which
+  # creates the files and symbolic links the agent collects.
+  volume {
+    name = "log_symlinks"
+  }
 }
 
 resource "aws_ecs_service" "cwagent_service" {
