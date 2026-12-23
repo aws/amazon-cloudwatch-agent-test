@@ -24,7 +24,7 @@ const managedPool = "gpumanaged"
 // --- Metric definitions ---
 //
 // A managed GPU pool reports through two scrape paths, and every series comes from exactly one of them
-// (aws-observability/helm-charts#387, dcgmExporter.profiling=auto, the default on AKS):
+// (aws-observability/helm-charts#387, dcgmExporter.profiling=true):
 //
 //  1. The chart's own dcgm-exporter pod (:9400) on the node. It reports everything except the
 //     DCGM_FI_PROF_* (profiling) fields, which it leaves out here because AKS's host exporter already
@@ -87,7 +87,7 @@ var hostProfilingMetrics = []otelmetrics.MetricDefinition{
 }
 
 // exporterOnlyProfilingMetrics are profiling fields this chart's exporter serves when profiling is
-// enabled and AKS's host exporter does not serve. On a managed pool (profiling=auto) none may appear.
+// enabled and AKS's host exporter does not serve. On a managed pool (profiling=true) none may appear.
 var exporterOnlyProfilingMetrics = []string{
 	"DCGM_FI_PROF_DRAM_UTIL_RATIO",
 	"DCGM_FI_PROF_NVLINK_RX_BYTES",

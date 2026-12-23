@@ -178,7 +178,7 @@ func TestDCGMEachGPUReportedOnce(t *testing.T) {
 
 // TestDCGMProfilingFromHostOnly validates the profiling fields are reported once, by AKS's host exporter:
 // the five it serves have exactly one series per GPU, and the profiling fields only the chart's exporter
-// serves (it leaves them out on AKS with dcgmExporter.profiling=auto) are absent.
+// serves (it leaves them out with dcgmExporter.profiling=true) are absent.
 func TestDCGMProfilingFromHostOnly(t *testing.T) {
 	t.Parallel()
 	t.Run("host fields have one series per GPU", func(t *testing.T) {
@@ -199,7 +199,7 @@ func TestDCGMProfilingFromHostOnly(t *testing.T) {
 			t.Parallel()
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
-			require.Empty(t, onPool(results, managedPool), "%s must not be reported on a managed pool with profiling=auto", metricName)
+			require.Empty(t, onPool(results, managedPool), "%s must not be reported on a managed pool with profiling=true", metricName)
 		})
 	}
 }

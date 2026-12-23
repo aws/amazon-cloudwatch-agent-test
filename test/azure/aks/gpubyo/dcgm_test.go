@@ -52,7 +52,7 @@ func burnResults(results []otelmetrics.MetricResult) []otelmetrics.MetricResult 
 
 // TestDCGMMetricsPresent validates every metric of the chart's exporter arrives from the BYO pool, the
 // eight profiling fields included. The chart's exporter holds the profiling counters here: nothing else on
-// the node runs DCGM, and dcgmExporter.profiling is enabled.
+// the node runs DCGM, and dcgmExporter.profiling is false (the default).
 func TestDCGMMetricsPresent(t *testing.T) {
 	t.Parallel()
 	forEachMetric(t, func(*testing.T, otelmetrics.MetricDefinition, []otelmetrics.MetricResult) {})

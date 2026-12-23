@@ -185,10 +185,10 @@ locals {
   #   managed = true   AKS installs the NVIDIA driver, the device plugin and a host DCGM exporter
   #                    (metrics on :19400). The chart's own dcgm-exporter pod (:9400) runs on the node too
   #                    and reports everything except profiling; the chart scrapes the host exporter
-  #                    (job "dcgm-host") for the DCGM_FI_PROF_* fields only (dcgmExporter.profiling=auto).
+  #                    (job "dcgm-host") for the DCGM_FI_PROF_* fields only (dcgmExporter.profiling=true).
   #   managed = false  AKS installs only the driver. The device plugin is installed by this stack. The
   #                    chart's dcgm-exporter pod (:9400) is the only source and, with
-  #                    dcgmExporter.profiling=enabled, reports the profiling fields too.
+  #                    the default dcgmExporter.profiling=false, reports the profiling fields too.
   #
   #   byo = true       (with managed = false) the pool is created with --gpu-driver None: AKS installs
   #                    nothing, and the NVIDIA GPU Operator (helm_release.gpu_operator) provides the
@@ -256,25 +256,23 @@ locals {
       "containerInsights.enabled"     = "false"
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
-      # "auto" is the chart default on AKS: the chart's exporter leaves the profiling fields out, because
-      # AKS's host exporter holds the GPU's profiling counters, and the agent scrapes that exporter for them.
-      "dcgmExporter.profiling" = "auto"
+      # true: the chart's exporter leaves the profiling fields out, because AKS's host exporter holds the
+      # GPU's profiling counters, and the agent scrapes that exporter for them.
+      "dcgmExporter.profiling" = "true"
     }
     "./test/azure/aks/gpudriver" = {
       "containerInsights.enabled"     = "false"
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
       # Nothing else on these nodes runs DCGM, so the exporter can hold the profiling counters and serve
-      # the DCGM_FI_PROF_* fields itself. On AKS the chart default (auto) leaves them out.
-      "dcgmExporter.profiling" = "enabled"
+      # the DCGM_FI_PROF_* fields itself: dcgmExporter.profiling stays at its default, false.
     }
     # Same as gpudriver: nothing but the chart's exporter runs DCGM on the node, so it serves the profiling
-    # fields itself. The annotation the NRI plugin needs is in local.byo_values_yaml (helm_release.values).
+    # fields itself (dcgmExporter.profiling stays false). The annotation the NRI plugin needs is in local.byo_values_yaml (helm_release.values).
     "./test/azure/aks/gpubyo" = {
       "containerInsights.enabled"     = "false"
       "otelContainerInsights.enabled" = "true"
       "dcgmExporter.enabled"          = "true"
-      "dcgmExporter.profiling"        = "enabled"
     }
   }
 

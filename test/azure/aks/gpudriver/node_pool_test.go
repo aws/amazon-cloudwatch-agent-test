@@ -5,7 +5,7 @@
 
 // Node pool tests validate what makes these pools "driver-only": AKS installs the NVIDIA driver and
 // labels the nodes as NVIDIA accelerators, but runs no host DCGM exporter, so the chart's exporter is the
-// only source, and with dcgmExporter.profiling=enabled it serves all the profiling fields.
+// only source, and with dcgmExporter.profiling at its default (false) it serves all the profiling fields.
 
 package gpudriver
 
