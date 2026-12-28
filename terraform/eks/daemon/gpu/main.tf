@@ -49,8 +49,12 @@ resource "aws_eks_node_group" "this" {
 
   ami_type       = var.ami_type
   capacity_type  = "ON_DEMAND"
-  disk_size      = 20
   instance_types = [var.instance_type]
+
+  launch_template {
+    id      = module.node_launch_template.id
+    version = module.node_launch_template.version
+  }
 
   depends_on = [
     aws_iam_role_policy_attachment.node_AmazonEC2ContainerRegistryReadOnly,
@@ -899,4 +903,9 @@ resource "null_resource" "validator" {
       exit 1
     EOT
   }
+}
+
+module "node_launch_template" {
+  source      = "../../node_launch_template"
+  name_prefix = "cwagent-eks-integ-node-"
 }
