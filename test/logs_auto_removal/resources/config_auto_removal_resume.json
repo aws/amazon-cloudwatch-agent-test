@@ -1,0 +1,22 @@
+{
+  "agent": {
+    "run_as_user": "root",
+    "debug": true
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/tmp/cwagent_ar_resume.log*",
+            "log_group_name": "{instance_id}-auto-removal-resume",
+            "log_stream_name": "{instance_id}",
+            "timezone": "UTC",
+            "auto_removal": true,
+            "retention_in_days": 1
+          }
+        ]
+      }
+    }
+  }
+}

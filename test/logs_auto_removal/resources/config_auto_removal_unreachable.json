@@ -1,0 +1,23 @@
+{
+  "agent": {
+    "run_as_user": "root",
+    "debug": true
+  },
+  "logs": {
+    "endpoint_override": "http://127.0.0.1:1",
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/tmp/cwagent_ar_released.log*",
+            "log_group_name": "{instance_id}-auto-removal-released",
+            "log_stream_name": "{instance_id}",
+            "timezone": "UTC",
+            "auto_removal": true,
+            "retention_in_days": 1
+          }
+        ]
+      }
+    }
+  }
+}
