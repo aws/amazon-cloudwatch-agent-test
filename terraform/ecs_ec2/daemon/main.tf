@@ -183,6 +183,13 @@ resource "aws_ecs_task_definition" "cwagent_task_definition" {
     name      = "al2_cgroup"
     host_path = "/sys/fs/cgroup"
   }
+  # Task-scoped empty volume shared by the agent and the log-writer container in
+  # test/log_placeholders/ecs_resources/ec2_launch/daemon/ecs_taskdef.tpl. The agent
+  # image has no shell, so a separate container writes the file the agent tails.
+  # Other tests' task definitions do not mount it.
+  volume {
+    name = "log_placeholders"
+  }
 }
 
 resource "aws_ecs_service" "cwagent_service" {

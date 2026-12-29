@@ -1,0 +1,21 @@
+{
+  "agent": {
+    "debug": true
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/tmp/cwagent_autoremoval_tail.log.*",
+            "log_group_name": "{instance_id}",
+            "log_stream_name": "{instance_id}AutoRemovalTail",
+            "timezone": "UTC",
+            "auto_removal": true,
+            "retention_in_days": 7
+          }
+        ]
+      }
+    }
+  }
+}

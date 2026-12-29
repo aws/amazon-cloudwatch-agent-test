@@ -1,0 +1,20 @@
+{
+  "agent": {
+    "debug": true
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/log-placeholders/test.log",
+            "log_group_name": "/cwagent-integ-test/log-placeholders/{instance_id}/{autoscaling_group_name}",
+            "log_stream_name": "{autoscaling_group_name}",
+            "retention_in_days": 1
+          }
+        ]
+      }
+    },
+    "force_flush_interval": 5
+  }
+}

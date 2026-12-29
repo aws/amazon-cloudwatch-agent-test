@@ -124,7 +124,7 @@ resource "null_resource" "storage_class" {
   }
 }
 
-# --- PVC for EBS test ---
+# --- Two PVCs for EBS test, so the node has two volumes ---
 
 resource "null_resource" "ebs_test_pvc" {
   depends_on = [null_resource.storage_class]
@@ -135,6 +135,19 @@ resource "null_resource" "ebs_test_pvc" {
       kind: PersistentVolumeClaim
       metadata:
         name: ebs-test-pvc
+        namespace: default
+      spec:
+        storageClassName: gp3
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+      ---
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: ebs-test-pvc-2
         namespace: default
       spec:
         storageClassName: gp3
@@ -181,10 +194,15 @@ resource "null_resource" "ebs_test_deployment" {
               volumeMounts:
               - name: ebs-vol
                 mountPath: /data
+              - name: ebs-vol-2
+                mountPath: /data2
             volumes:
             - name: ebs-vol
               persistentVolumeClaim:
                 claimName: ebs-test-pvc
+            - name: ebs-vol-2
+              persistentVolumeClaim:
+                claimName: ebs-test-pvc-2
       EOF
       echo "Waiting for ebs-test deployment to be ready..."
       kubectl -n default rollout status deployment/ebs-test --timeout=300s

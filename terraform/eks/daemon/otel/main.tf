@@ -203,16 +203,10 @@ resource "aws_eks_pod_identity_association" "karpenter_controller" {
   role_arn        = aws_iam_role.karpenter_controller.arn
 }
 
-# Tag subnets and security group for Karpenter discovery
+# Tag subnets for Karpenter discovery
 resource "aws_ec2_tag" "subnet_karpenter" {
   count       = length(module.basic_components.public_subnet_ids)
   resource_id = module.basic_components.public_subnet_ids[count.index]
-  key         = "karpenter.sh/discovery"
-  value       = aws_eks_cluster.this.name
-}
-
-resource "aws_ec2_tag" "sg_karpenter" {
-  resource_id = module.basic_components.security_group
   key         = "karpenter.sh/discovery"
   value       = aws_eks_cluster.this.name
 }
@@ -243,9 +237,12 @@ resource "helm_release" "karpenter" {
     { name = "controller.resources.requests.memory", value = "256Mi" },
   ]
 
+  # The controller needs its IAM policy until its nodes are gone, so keep the
+  # policy until this release (and everything that depends on it) is destroyed.
   depends_on = [
     aws_eks_addon.pod_identity_agent,
     aws_eks_pod_identity_association.karpenter_controller,
+    aws_iam_role_policy.karpenter_controller,
     null_resource.kubectl,
   ]
 }
@@ -310,9 +307,25 @@ resource "null_resource" "karpenter_nodepool" {
           - tags:
               karpenter.sh/discovery: "${aws_eks_cluster.this.name}"
         securityGroupSelectorTerms:
-          - tags:
-              karpenter.sh/discovery: "${aws_eks_cluster.this.name}"
+          - id: "${aws_eks_cluster.this.vpc_config[0].cluster_security_group_id}"
       EOF
+    EOT
+  }
+  # Karpenter launches its nodes outside Terraform, so destroying the cluster
+  # leaves them running. Delete the NodePool and EC2NodeClass while Karpenter
+  # and its IAM policy still exist, and wait for its nodes to terminate before
+  # the controller and cluster go.
+  provisioner "local-exec" {
+    when    = destroy
+    command = <<-EOT
+      kubectl delete nodepool default --ignore-not-found --timeout=300s || true
+      kubectl wait --for=delete nodeclaim --all --timeout=300s || {
+        echo "Karpenter NodeClaims still present after 300s; their instances may be left running:"
+        kubectl get nodeclaim -o wide || true
+      }
+      # The EC2NodeClass finalizer removes the instance profile and launch
+      # templates Karpenter created for this class.
+      kubectl delete ec2nodeclass default --ignore-not-found --timeout=120s || true
     EOT
   }
 }
@@ -363,6 +376,10 @@ resource "null_resource" "karpenter_scale_trigger" {
       echo "Waiting for Karpenter to provision node..."
       kubectl wait --for=condition=available deployment/karpenter-scale-trigger --timeout=600s
     EOT
+  }
+  provisioner "local-exec" {
+    when    = destroy
+    command = "kubectl delete deployment karpenter-scale-trigger -n default --ignore-not-found --timeout=60s || true"
   }
 }
 
@@ -742,18 +759,19 @@ resource "null_resource" "validator" {
       echo "Waiting 4 minutes for metrics to propagate..."
       sleep 240
 
+      rc=0
       go test -tags integration -timeout 1h -v ${var.test_dir} \
         -eksClusterName=${aws_eks_cluster.this.name} \
         -computeType=EKS \
         -eksDeploymentStrategy=DAEMON \
-        -region=${var.region}
+        -region=${var.region} || rc=1
 
       echo "Running OTEL solutions tests (Karpenter)..."
       go test -tags integration -timeout 1h -v ./test/otel/solutions/karpenter/... \
         -eksClusterName=${aws_eks_cluster.this.name} \
         -computeType=EKS \
         -eksDeploymentStrategy=DAEMON \
-        -region=${var.region}
+        -region=${var.region} || rc=1
 
       echo "Running OTEL solutions tests (KEDA)..."
       echo "Waiting 2 additional minutes for KEDA metrics to propagate..."
@@ -762,7 +780,8 @@ resource "null_resource" "validator" {
         -eksClusterName=${aws_eks_cluster.this.name} \
         -computeType=EKS \
         -eksDeploymentStrategy=DAEMON \
-        -region=${var.region}
+        -region=${var.region} || rc=1
+      exit $rc
     EOT
   }
 }

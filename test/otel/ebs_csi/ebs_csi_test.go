@@ -94,6 +94,43 @@ func TestEBSCSIVolumeId(t *testing.T) {
 	}
 }
 
+// TestEBSCSIPerVolumeSeries verifies that each EBS volume of the ebs-test pod
+// keeps its own series. The volumes come from the PVs of the pod's PVCs. If the
+// pipeline copies volume_id to the one resource of a scrape, the last volume
+// wins: the volumes of a node merge into one series, and the other volumes have none.
+func TestEBSCSIPerVolumeSeries(t *testing.T) {
+	t.Parallel()
+	volumeIDs := ebsTestVolumeIDs(t, getGroundTruth(t))
+	require.GreaterOrEqual(t, len(volumeIDs), 2,
+		"the ebs-test pod mounts EBS volumes %v; this test needs two or more on one node", volumeIDs)
+	for _, metricName := range ebsCsiMetricNames() {
+		metricName := metricName
+		t.Run(metricName, func(t *testing.T) {
+			t.Parallel()
+			results, err := queryCache.Get(context.Background(), metricName)
+			require.NoError(t, err, "querying %s", metricName)
+			seriesPerVolume := make(map[string]int)
+			for _, r := range results {
+				r := r
+				volID := r.Labels.Resource["volume_id"]
+				if volID == "" {
+					volID = r.Labels.Datapoint["volume_id"]
+				}
+				seriesPerVolume[volID]++
+			}
+			var missing []string
+			for _, id := range volumeIDs {
+				if seriesPerVolume[id] == 0 {
+					missing = append(missing, id)
+				}
+			}
+			require.Empty(t, missing,
+				"%s has no series for volumes %v of the ebs-test pod, so they merged into another volume's series (series per volume_id: %v)",
+				metricName, missing, seriesPerVolume)
+		})
+	}
+}
+
 // TestEBSCSINoHwLabels verifies hw.* labels are absent.
 func TestEBSCSINoHwLabels(t *testing.T) {
 	t.Parallel()

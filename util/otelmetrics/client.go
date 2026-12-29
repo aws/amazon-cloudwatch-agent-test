@@ -6,12 +6,15 @@ package otelmetrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -30,6 +33,9 @@ type TestConfig struct {
 	SigningService string
 }
 
+// DefaultMaxConcurrency is the number of HTTP requests that one client has in flight at most.
+const DefaultMaxConcurrency = 3
+
 // OtelMetricsClient queries the OTLP PromQL API with SigV4 authentication.
 type OtelMetricsClient struct {
 	httpClient     *http.Client
@@ -39,11 +45,21 @@ type OtelMetricsClient struct {
 	region         string
 	signingService string
 	maxRetries     int
+	seriesLimit    int // endpoint's per-query series cap; 0 means defaultSeriesLimit
+	// slots holds one token per HTTP request in flight, across every caller of the client.
+	slots chan struct{}
+	// sleep waits between retries; nil means sleepCtx.
+	sleep func(ctx context.Context, d time.Duration) error
+	// now gives the signing time; nil means time.Now.
+	now func() time.Time
+	// jitter returns a value in [0, 1) that spreads the retry backoff; nil means rand.Float64.
+	jitter func() float64
 }
 
 type promqlResponse struct {
-	Status string     `json:"status"`
-	Data   promqlData `json:"data"`
+	Status   string     `json:"status"`
+	Data     promqlData `json:"data"`
+	Warnings []string   `json:"warnings"`
 }
 
 type promqlData struct {
@@ -71,21 +87,47 @@ func NewClient(ctx context.Context, config TestConfig) (*OtelMetricsClient, erro
 		region:         config.Region,
 		signingService: config.SigningService,
 		maxRetries:     config.MaxRetries,
+		slots:          make(chan struct{}, DefaultMaxConcurrency),
 	}, nil
 }
 
-// Query executes a PromQL instant query and returns parsed results.
+// Query executes a single PromQL instant query and returns parsed results. The endpoint caps
+// results at 500 series, often without saying so; use QueryComplete when every series matters.
 func (c *OtelMetricsClient) Query(ctx context.Context, promql string) ([]MetricResult, error) {
+	results, truncated, err := c.queryAt(ctx, promql, "")
+	if truncated {
+		log.Printf("WARNING: result truncated by the endpoint series limit query=%s", promql)
+	}
+	return results, err
+}
+
+// queryAt runs one instant query, evaluated at evalTime when non-empty. It also returns
+// whether the endpoint warned of truncation.
+func (c *OtelMetricsClient) queryAt(ctx context.Context, promql, evalTime string) ([]MetricResult, bool, error) {
 	params := url.Values{"query": {promql}}
+	if evalTime != "" {
+		params.Set("time", evalTime)
+	}
 	log.Printf("querying promql=%s", promql)
 
 	raw, err := c.requestWithRetry(ctx, c.queryURL, params)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	results := c.parseResponse(raw)
 	log.Printf("query returned count=%d", len(results))
-	return results, nil
+	return results, hasTruncationWarning(raw.Warnings), nil
+}
+
+// hasTruncationWarning reports the endpoint's "results truncated due to series limit" warning.
+// Aggregations carry it reliably; plain selectors only sometimes, so it is never proof of completeness.
+func hasTruncationWarning(warnings []string) bool {
+	for _, w := range warnings {
+		if strings.Contains(strings.ToLower(w), "truncated") {
+			return true
+		}
+	}
+	return false
 }
 
 // MetricNames returns the distinct metric names present for the given PromQL matcher over [start, end].
@@ -124,48 +166,32 @@ func (c *OtelMetricsClient) requestWithRetry(ctx context.Context, baseURL string
 }
 
 func (c *OtelMetricsClient) requestRawWithRetry(ctx context.Context, baseURL string, params url.Values) ([]byte, error) {
-	// SHA256 of empty body for GET requests.
-	const emptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
+	rawURL := baseURL + "?" + params.Encode()
 	var lastErr error
+	var delay time.Duration
 	for attempt := 0; attempt < c.maxRetries; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, "GET", baseURL+"?"+params.Encode(), nil)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-
-		creds, err := c.creds.Retrieve(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("retrieving credentials: %w", err)
-		}
-
-		if err := c.signer.SignHTTP(ctx, creds, req, emptyPayloadHash, c.signingService, c.region, time.Now()); err != nil {
-			return nil, fmt.Errorf("signing request: %w", err)
-		}
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			lastErr = err
-			log.Printf("request failed attempt=%d error=%v", attempt+1, err)
-			if attempt < c.maxRetries-1 {
-				time.Sleep(time.Duration(1<<attempt) * time.Second)
+		if attempt > 0 {
+			if err := c.wait(ctx, delay); err != nil {
+				return nil, fmt.Errorf("%w while waiting to retry: %v", err, lastErr)
 			}
+		}
+		resp, body, err := c.send(ctx, rawURL)
+		var transportErr *transportError
+		if errors.As(err, &transportErr) {
+			lastErr = transportErr.err
+			log.Printf("request failed attempt=%d error=%v", attempt+1, lastErr)
+			delay = retryDelay("", attempt, time.Now(), c.jitterFunc())
 			continue
 		}
-
-		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("reading response: %w", readErr)
+		if err != nil {
+			return nil, err
 		}
 
 		// 429 is throttling, not a bad query: retry it like a server error.
 		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 			lastErr = fmt.Errorf("server error %d: %s", resp.StatusCode, truncate(string(body), 200))
 			log.Printf("server error, retrying status=%d attempt=%d", resp.StatusCode, attempt+1)
-			if attempt < c.maxRetries-1 {
-				time.Sleep(time.Duration(1<<attempt) * time.Second)
-			}
+			delay = retryDelay(resp.Header.Get("Retry-After"), attempt, time.Now(), c.jitterFunc())
 			continue
 		}
 
@@ -176,6 +202,120 @@ func (c *OtelMetricsClient) requestRawWithRetry(ctx context.Context, baseURL str
 		return body, nil
 	}
 	return nil, fmt.Errorf("all %d attempts failed: %w", c.maxRetries, lastErr)
+}
+
+// transportError is a failed round trip, which is worth retrying.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+
+// send makes one signed GET request. It holds one of the client's request slots from signing
+// until the body is read, so every HTTP request of the client, at every shard level, counts
+// against one limit, and a long wait for a slot does not age the signature.
+func (c *OtelMetricsClient) send(ctx context.Context, rawURL string) (*http.Response, []byte, error) {
+	// SHA256 of empty body for GET requests.
+	const emptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	release, err := c.acquireSlot(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating request: %w", err)
+	}
+	creds, err := c.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("retrieving credentials: %w", err)
+	}
+	if err := c.signer.SignHTTP(ctx, creds, req, emptyPayloadHash, c.signingService, c.region, c.clock()); err != nil {
+		return nil, nil, fmt.Errorf("signing request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, nil, &transportError{err: err}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading response: %w", err)
+	}
+	return resp, body, nil
+}
+
+// acquireSlot blocks until one of the client's request slots is free or ctx ends.
+// A client without slots (built in a test) does not limit its requests.
+func (c *OtelMetricsClient) acquireSlot(ctx context.Context) (release func(), err error) {
+	if c.slots == nil {
+		return func() {}, nil
+	}
+	select {
+	case c.slots <- struct{}{}:
+		return func() { <-c.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (c *OtelMetricsClient) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *OtelMetricsClient) jitterFunc() func() float64 {
+	if c.jitter != nil {
+		return c.jitter
+	}
+	return rand.Float64
+}
+
+func (c *OtelMetricsClient) wait(ctx context.Context, d time.Duration) error {
+	if c.sleep != nil {
+		return c.sleep(ctx, d)
+	}
+	return sleepCtx(ctx, d)
+}
+
+// sleepCtx waits for d, or returns ctx.Err() as soon as ctx ends.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// maxRetryAfter caps a server-requested wait so one throttled request cannot stall a suite.
+const maxRetryAfter = 30 * time.Second
+
+// retryDelay honors a Retry-After header (seconds or HTTP date) as given. Without one it backs
+// off exponentially with equal jitter: a wait in [b/2, b) for b = 2^attempt seconds, so requests
+// throttled together do not retry together, and the longest wait stays b. jitter returns [0, 1).
+func retryDelay(retryAfter string, attempt int, now time.Time, jitter func() float64) time.Duration {
+	var d time.Duration
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs >= 0 {
+		d = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(retryAfter); err == nil {
+		d = at.Sub(now)
+	} else {
+		b := time.Duration(1<<attempt) * time.Second
+		d = b/2 + time.Duration(jitter()*float64(b/2))
+	}
+	if d < 0 {
+		d = 0
+	}
+	if d > maxRetryAfter {
+		d = maxRetryAfter
+	}
+	return d
 }
 
 func (c *OtelMetricsClient) parseResponse(response *promqlResponse) []MetricResult {
@@ -242,8 +382,9 @@ type RangeResult struct {
 }
 
 type promqlRangeResponse struct {
-	Status string          `json:"status"`
-	Data   promqlRangeData `json:"data"`
+	Status   string          `json:"status"`
+	Data     promqlRangeData `json:"data"`
+	Warnings []string        `json:"warnings"`
 }
 
 type promqlRangeData struct {
@@ -274,6 +415,9 @@ func (c *OtelMetricsClient) QueryRange(ctx context.Context, promql string, start
 	var rangeResp promqlRangeResponse
 	if err := json.Unmarshal(rawBytes, &rangeResp); err != nil {
 		return nil, fmt.Errorf("parsing range response: %w", err)
+	}
+	if hasTruncationWarning(rangeResp.Warnings) {
+		log.Printf("WARNING: range result truncated by the endpoint series limit query=%s", promql)
 	}
 
 	var results []RangeResult

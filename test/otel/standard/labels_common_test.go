@@ -24,7 +24,7 @@ import (
 func TestClusterIdentity(t *testing.T) {
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.True(t, len(results) > 0,
 				"%s returned 0 results when filtering by @resource.k8s.cluster.name=%s",
@@ -44,7 +44,7 @@ func TestClusterIdentity(t *testing.T) {
 func TestAWSLabels(t *testing.T) {
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName+"/account", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -54,7 +54,7 @@ func TestAWSLabels(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/region", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -73,7 +73,7 @@ func TestAWSLabels(t *testing.T) {
 func TestInstrumentationLabels(t *testing.T) {
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName+"/name", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -83,7 +83,7 @@ func TestInstrumentationLabels(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/version", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -92,7 +92,7 @@ func TestInstrumentationLabels(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/cloudwatch_source", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -102,7 +102,7 @@ func TestInstrumentationLabels(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/cloudwatch_solution", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -112,7 +112,7 @@ func TestInstrumentationLabels(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/cloudwatch_pipeline", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -185,7 +185,7 @@ func TestScopeNameAndVersionPerSource(t *testing.T) {
 func TestCloudResourceDetection(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName+"/provider", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -193,7 +193,7 @@ func TestCloudResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/platform", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -203,7 +203,7 @@ func TestCloudResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/region", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -213,7 +213,7 @@ func TestCloudResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/availability_zone", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -223,7 +223,7 @@ func TestCloudResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/account_id", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -242,7 +242,7 @@ func TestCloudResourceDetection(t *testing.T) {
 func TestHostResourceDetection(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName+"/host_id", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -253,7 +253,7 @@ func TestHostResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/host_type", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -263,7 +263,7 @@ func TestHostResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/host_name", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -273,7 +273,7 @@ func TestHostResourceDetection(t *testing.T) {
 			}
 		})
 		t.Run(metricName+"/host_image_id", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -293,7 +293,7 @@ func TestHostResourceDetection(t *testing.T) {
 func TestNodeMetricLabels(t *testing.T) {
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName+"/node_name", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -307,7 +307,7 @@ func TestNodeMetricLabels(t *testing.T) {
 
 	for _, metricName := range nodeLabelEnrichedNames() {
 		t.Run(metricName+"/node_uid", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -328,7 +328,7 @@ func TestNodeMetricLabels(t *testing.T) {
 func TestPodMetricLabels(t *testing.T) {
 	for _, metricName := range podScopedCadvisorNames() {
 		t.Run(metricName+"/cadvisor_strict", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -352,7 +352,7 @@ func TestContainerMetricLabels(t *testing.T) {
 	require.True(t, len(names) > 0, "No container-scoped metrics defined in test suite")
 	for _, metricName := range names {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			hasContainer := 0
@@ -378,7 +378,7 @@ func TestContainerMetricLabels(t *testing.T) {
 func TestLabelPreservation(t *testing.T) {
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -395,7 +395,7 @@ func TestLabelPreservation(t *testing.T) {
 func TestMetricNamePreservation(t *testing.T) {
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -406,19 +406,33 @@ func TestMetricNamePreservation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// TestServiceLabels — service.instance.id for Prometheus-scraped metrics.
+// TestServiceLabels — service.name and service.instance.id for Prometheus-scraped
+// metrics. The chart's service identity processor (chart 8.0.1 and later) sets
+// service.instance.id to <namespace>.<pod>.<container> on container series, keeps
+// the scrape target on series that name no pod (node-exporter), and sets none on
+// pod series without a container (container_network_*). The apiserver pipeline
+// does not run the processor, so its series keep the target too. service.name is
+// the workload or the job name, so every series has one.
 // ---------------------------------------------------------------------------
 
 func TestServiceLabels(t *testing.T) {
 	for _, metricName := range prometheusScrapedNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
-				svcID, ok := r.Labels.Resource["service.instance.id"]
-				require.True(t, ok, "%s missing @resource.service.instance.id", metricName)
-				require.True(t, svcID != "", "%s has empty @resource.service.instance.id", metricName)
+				res := r.Labels.Resource
+				require.NotEmpty(t, res["service.name"], "%s missing @resource.service.name", metricName)
+				got, has := res["service.instance.id"]
+				want, ok := otelmetrics.ServiceInstanceID(res, true)
+				if !ok {
+					require.False(t, has, "%s series of pod %s without a container has @resource.service.instance.id %q",
+						metricName, res["k8s.pod.name"], got)
+					continue
+				}
+				require.Equal(t, want, got, "%s @resource.service.instance.id (node %s, pod %s)",
+					metricName, res["k8s.node.name"], res["k8s.pod.name"])
 			}
 		})
 	}
@@ -456,7 +470,7 @@ func TestNodeLabelEnrichment(t *testing.T) {
 		})
 
 		t.Run(metricName+"/nfd_labels_dropped", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -482,7 +496,7 @@ func TestWorkloadLabels(t *testing.T) {
 	// Node-level: node_exporter metrics must NOT have workload labels.
 	for _, metricName := range metricNames(nodeExporterMetrics) {
 		t.Run(metricName+"/no_workload", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -503,7 +517,7 @@ func TestWorkloadLabels(t *testing.T) {
 		t.Run(metricName+"/cadvisor_nginx_workload", func(t *testing.T) {
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.k8s.pod.name"=~"nginx-test.*"}`,
 				metricName, cfg.ClusterName)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s for nginx-test", metricName)
 			require.True(t, len(results) > 0, "No %s results from nginx-test pods", metricName)
 			for _, r := range results {
@@ -526,7 +540,7 @@ func TestMetricTypeLabels(t *testing.T) {
 			continue
 		}
 		t.Run(md.Name+"/counter_type", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), md.Name)
+			results, err := allNodesCache.Get(context.Background(), md.Name)
 			require.NoError(t, err, "querying %s", md.Name)
 			require.NotEmpty(t, results, "%s not available", md.Name)
 			for _, r := range results {
@@ -542,7 +556,7 @@ func TestMetricTypeLabels(t *testing.T) {
 			continue
 		}
 		t.Run(md.Name+"/gauge_type", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), md.Name)
+			results, err := allNodesCache.Get(context.Background(), md.Name)
 			require.NoError(t, err, "querying %s", md.Name)
 			require.NotEmpty(t, results, "%s not available", md.Name)
 			for _, r := range results {
@@ -562,7 +576,7 @@ func TestMetricUnitLabels(t *testing.T) {
 			continue
 		}
 		t.Run(md.Name, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), md.Name)
+			results, err := allNodesCache.Get(context.Background(), md.Name)
 			require.NoError(t, err, "querying %s", md.Name)
 			require.NotEmpty(t, results, "%s not available", md.Name)
 			for _, r := range results {
@@ -586,7 +600,7 @@ func TestCustomNodeLabels(t *testing.T) {
 
 	for _, metricName := range nodeLabelEnrichedNames() {
 		t.Run(metricName+"/color_present", func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -607,7 +621,7 @@ func TestCustomNodeLabels(t *testing.T) {
 		t.Run(metricName+"/has_blue", func(t *testing.T) {
 			promql := fmt.Sprintf(`%s{"@resource.k8s.cluster.name"="%s","@resource.%s"="blue"}`,
 				metricName, cfg.ClusterName, nodeColorLabel)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying %s with blue filter", metricName)
 			require.True(t, len(results) > 0,
 				"%s no results from standard nodes (color=blue)", metricName)
@@ -625,7 +639,7 @@ func TestCloudResourceId(t *testing.T) {
 
 	for _, metricName := range allMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -745,10 +759,11 @@ func podLabelMetricNames() []string {
 	return append(names, ksmContainerBucket...)
 }
 
-// allNodeSeries returns every series of a metric in this cluster, on every node.
+// allNodeSeries returns every series of a metric in this cluster, on every node, from the
+// read that the suite's other every-series checks share.
 func allNodeSeries(t *testing.T, metricName string) []otelmetrics.MetricResult {
 	t.Helper()
-	results, err := queryCache.GetWithFilter(context.Background(), metricName, nil)
+	results, err := allNodesCache.Get(context.Background(), metricName)
 	require.NoError(t, err, "querying %s", metricName)
 	require.NotEmpty(t, results, "%s not available", metricName)
 	return results
@@ -922,7 +937,7 @@ func TestDeprecatedSemconvAttributesRemoved(t *testing.T) {
 
 	for _, metricName := range names {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			require.NoError(t, otelmetrics.CheckDeprecatedSemconvRemoved(metricName, results))
@@ -963,7 +978,7 @@ func TestRawLabelsOnlyAtDatapointScope(t *testing.T) {
 		c := c
 		for _, metricName := range c.names {
 			t.Run(c.pipeline+"/"+metricName, func(t *testing.T) {
-				results, err := queryCache.Get(context.Background(), metricName)
+				results, err := allNodesCache.Get(context.Background(), metricName)
 				require.NoError(t, err, "querying %s", metricName)
 				require.NotEmpty(t, results, "%s not available", metricName)
 				require.NoError(t, otelmetrics.CheckRawLabelsNotAtResourceScope(metricName, results, c.rawKeys))

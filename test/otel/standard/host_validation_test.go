@@ -17,34 +17,39 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // ---------------------------------------------------------------------------
-// TestHostTypeMatchesNodeGroup — host.type must match the expected EC2
-// instance type for the node group.
+// TestHostTypeMatchesNodeInstanceType — host.type must match the instance type
+// label of the series' node in the Kubernetes API, on every node.
 // ---------------------------------------------------------------------------
 
-func TestHostTypeMatchesNodeGroup(t *testing.T) {
-	// Build set of valid instance types from clusterNodeGroups.
-	validTypes := make(map[string]bool, len(clusterNodeGroups))
-	for _, ng := range clusterNodeGroups {
-		validTypes[ng.InstanceType] = true
-	}
+func TestHostTypeMatchesNodeInstanceType(t *testing.T) {
+	gt := getGroundTruth(t)
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
+			checked := 0
 			for _, r := range results {
+				nodeName := r.Labels.Resource["k8s.node.name"]
 				hostType := r.Labels.Resource["host.type"]
-				if hostType == "" {
+				if nodeName == "" || hostType == "" {
 					continue
 				}
-				require.True(t, validTypes[hostType],
-					"%s host.type=%q not in expected node groups %v (node: %s)",
-					metricName, hostType, validTypes,
-					r.Labels.Resource["k8s.node.name"])
+				node, found := gt.nodes[nodeName]
+				if !found {
+					continue // the node left the cluster inside the lookback window
+				}
+				checked++
+				if want := node.Labels[corev1.LabelInstanceTypeStable]; hostType != want {
+					t.Errorf("%s node %s: metric host.type=%q, node label %s=%q",
+						metricName, nodeName, hostType, corev1.LabelInstanceTypeStable, want)
+				}
 			}
+			require.NotZero(t, checked, "%s: no series with host.type and k8s.node.name of a listed node", metricName)
 		})
 	}
 }
@@ -57,7 +62,7 @@ func TestHostTypeMatchesNodeGroup(t *testing.T) {
 func TestHostNameMatchesNodeName(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			matchCount := 0
@@ -83,7 +88,7 @@ func TestHostNameMatchesNodeName(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUniqueHostIdPerNode(t *testing.T) {
-	results, err := queryCache.Get(context.Background(), "node_cpu_seconds_total")
+	results, err := allNodesCache.Get(context.Background(), "node_cpu_seconds_total")
 	require.NoError(t, err, "querying node_cpu_seconds_total")
 	require.NotEmpty(t, results, "node_cpu_seconds_total not available")
 
@@ -118,7 +123,7 @@ func TestUniqueHostIdPerNode(t *testing.T) {
 func TestCloudRegionMatchesConfig(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -140,7 +145,7 @@ func TestCloudRegionMatchesConfig(t *testing.T) {
 func TestCloudAccountMatchesConfig(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -163,7 +168,7 @@ func TestCloudAccountMatchesConfig(t *testing.T) {
 func TestCloudAvailabilityZonePresent(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -184,7 +189,7 @@ func TestCloudAvailabilityZonePresent(t *testing.T) {
 func TestCloudProviderIsAWS(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -202,7 +207,7 @@ func TestCloudProviderIsAWS(t *testing.T) {
 func TestCloudPlatformIsEKS(t *testing.T) {
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -223,7 +228,7 @@ func TestCloudResourceIdIsEKSArn(t *testing.T) {
 	expectedSuffix := fmt.Sprintf(":cluster/%s", cfg.ClusterName)
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -251,7 +256,7 @@ func TestPodScheduledOnCorrectNode(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range podScopedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -283,7 +288,7 @@ func TestHostIdMatchesProviderID(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -319,7 +324,7 @@ func TestNodeUidMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -350,7 +355,7 @@ func TestContainerExistsInPodSpec(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range podScopedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -397,7 +402,7 @@ func TestPodNamespaceMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -429,7 +434,7 @@ func TestNodeLabelsMatchKubernetesAPI(t *testing.T) {
 	const labelPrefix = "k8s.node.label."
 	for _, metricName := range hostEnrichedMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -471,7 +476,7 @@ func TestDeploymentOwnerMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -517,7 +522,7 @@ func TestStatefulSetOwnerMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -558,7 +563,7 @@ func TestDaemonSetOwnerMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {
@@ -599,7 +604,7 @@ func TestJobOwnerMatchesKubernetesAPI(t *testing.T) {
 	gt := getGroundTruth(t)
 	for _, metricName := range daemonsetMetricNames() {
 		t.Run(metricName, func(t *testing.T) {
-			results, err := queryCache.Get(context.Background(), metricName)
+			results, err := allNodesCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available", metricName)
 			for _, r := range results {

@@ -19,13 +19,10 @@ import (
 var neuronMetricNamesList = metricNames(neuronMetrics)
 
 // neuronInstanceTypes lists instance types with Neuron devices in this cluster.
-var neuronInstanceTypes = []struct {
-	InstanceType string
-	Description  string
-}{
-	{"inf2.xlarge", "Neuron"},
-	{"inf2.24xlarge", "Neuron multi-device"},
-}
+var neuronInstanceTypes = otelmetrics.NodeGroupsFor(clusterHostTypes, map[string]string{
+	"inf2.xlarge":   "Neuron",
+	"inf2.24xlarge": "Neuron multi-device",
+})
 
 // TestNeuronInstrumentationSource validates that all Neuron metrics
 // have @instrumentation.@name == "awsneuron".
@@ -528,7 +525,7 @@ func TestNeuronNodeGroupCoverage(t *testing.T) {
 			promql := fmt.Sprintf(
 				`neuroncore_utilization_ratio{"@resource.k8s.cluster.name"="%s","@resource.host.type"="%s"}`,
 				escaped, ng.InstanceType)
-			results, err := client.Query(context.Background(), promql)
+			results, err := client.QueryComplete(context.Background(), promql)
 			require.NoError(t, err, "querying neuroncore_utilization_ratio on %s", ng.Description)
 			require.True(t, len(results) > 0,
 				"Neuron metrics missing from %s nodes (%s) — neuron-monitor not running?",

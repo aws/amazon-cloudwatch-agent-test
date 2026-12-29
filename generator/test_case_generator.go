@@ -41,6 +41,7 @@ type matrixRow struct {
 	MaxAttempts         int    `json:"max_attempts"`
 	SELinuxBranch       string `json:"selinux_branch"`
 	WIP                 bool   `json:"wip,omitempty"` // Work In Progress - failures won't block CI
+	TestMode            string `json:"test_mode,omitempty"`
 }
 
 type testConfig struct {
@@ -66,6 +67,8 @@ type testConfig struct {
 	excludedTests string
 	// wip marks test as Work In Progress - failures won't block CI
 	wip bool
+	// testMode is passed to the terraform test_mode variable
+	testMode string
 }
 
 const (
@@ -75,6 +78,13 @@ const (
 
 // you can't have a const map in golang
 var testTypeToTestConfig = map[string][]testConfig{
+	"aks": {
+		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks", testMode: "otlp"},
+		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks", testMode: "containerinsights"},
+	},
+	"gke": {
+		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
+	},
 	"ec2_gpu": {
 		{testDir: "./test/nvidia_gpu"},
 	},
@@ -110,6 +120,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 			targets: map[string]map[string]struct{}{"os": {"al2": {}, "al2023": {}}},
 		},
 		{
+			testDir: "./test/log_placeholders",
+			targets: map[string]map[string]struct{}{"os": {"al2023": {}}},
+		},
+		{
 			testDir: "./test/metrics_number_dimension",
 			targets: map[string]map[string]struct{}{"os": {"al2": {}}},
 		},
@@ -141,6 +155,12 @@ var testTypeToTestConfig = map[string][]testConfig{
 			testDir:    "./test/otel_collect/database_insights",
 			excludedOs: map[string]struct{}{"ol8": {}, "ubuntu-25": {}},
 		},
+		{
+			// Builds pg_store_plans from source, so it runs on one distribution per package manager family
+			// that the existing DBI test covers, instead of the whole OS matrix.
+			testDir: "./test/otel_collect/database_insights_plans",
+			targets: map[string]map[string]struct{}{"os": {"al2023": {}, "ubuntu-24": {}}, "arc": {"amd64": {}}},
+		},
 		{testDir: "./test/otel_collect/linux/host_metrics"},
 		{testDir: "./test/otel_collect/linux/otlp"},
 		{testDir: "./test/otel_collect/linux/profiles"},
@@ -165,6 +185,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 		{
 			testDir: "./test/proxy",
 			targets: map[string]map[string]struct{}{"os": {"al2": {}}},
+		},
+		{
+			testDir: "./test/https_proxy",
+			targets: map[string]map[string]struct{}{"os": {"al2": {}, "al2023": {}}},
 		},
 		{
 			testDir: "./test/ssl_cert",
@@ -393,6 +417,10 @@ var testTypeToTestConfig = map[string][]testConfig{
 			testDir: "./test/otel_collect/ecs/otlp",
 			targets: map[string]map[string]struct{}{"metadataEnabled": {"enabled": {}}},
 		},
+		{
+			testDir: "./test/log_placeholders",
+			targets: map[string]map[string]struct{}{"metadataEnabled": {"enabled": {}}},
+		},
 	},
 	"gke": {
 		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
@@ -515,6 +543,15 @@ var testTypeToTestConfig = map[string][]testConfig{
 			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
 			ami:          "AL2023_x86_64_STANDARD",
 			k8sVersion:   "1.35",
+		},
+		{
+			testDir:      "./test/otel/cert_manager",
+			terraformDir: "terraform/eks/daemon/otel-cert-manager",
+			targets:      map[string]map[string]struct{}{"arc": {"amd64": {}}},
+			ami:          "AL2023_x86_64_STANDARD",
+			k8sVersion:   "1.35",
+			// wip until it has a few clean runs against chart main.
+			wip: true,
 		},
 		{
 			testDir:      "./test/otel/ebs_csi",
@@ -701,11 +738,12 @@ var partitionTests = map[string]partition{
 		tests:      []string{testTypeKeyEc2Linux},
 		ami:        []string{"cloudwatch-agent-integration-test-aarch64-al2023*"},
 		excludedTestDirs: map[string]struct{}{
-			"./test/otel_collect/database_insights":  {},
-			"./test/otel_collect/linux/host_metrics": {},
-			"./test/otel_collect/linux/otlp":         {},
-			"./test/otel_collect/linux/profiles":     {},
-			"./test/otel_collect/linux/prometheus":   {},
+			"./test/otel_collect/database_insights":       {},
+			"./test/otel_collect/database_insights_plans": {},
+			"./test/otel_collect/linux/host_metrics":      {},
+			"./test/otel_collect/linux/otlp":              {},
+			"./test/otel_collect/linux/profiles":          {},
+			"./test/otel_collect/linux/prometheus":        {},
 		},
 		testConfigOverrides: map[string]testConfig{
 			"./test/metric_value_benchmark": {
@@ -723,11 +761,12 @@ var partitionTests = map[string]partition{
 		tests:      []string{testTypeKeyEc2Linux},
 		ami:        []string{"cloudwatch-agent-integration-test-aarch64-al2023*"},
 		excludedTestDirs: map[string]struct{}{
-			"./test/otel_collect/database_insights":  {},
-			"./test/otel_collect/linux/host_metrics": {},
-			"./test/otel_collect/linux/otlp":         {},
-			"./test/otel_collect/linux/profiles":     {},
-			"./test/otel_collect/linux/prometheus":   {},
+			"./test/otel_collect/database_insights":       {},
+			"./test/otel_collect/database_insights_plans": {},
+			"./test/otel_collect/linux/host_metrics":      {},
+			"./test/otel_collect/linux/otlp":              {},
+			"./test/otel_collect/linux/profiles":          {},
+			"./test/otel_collect/linux/prometheus":        {},
 		},
 		testConfigOverrides: map[string]testConfig{
 			"./test/metric_value_benchmark": {
@@ -842,6 +881,7 @@ func genMatrix(testType string, testConfigs []testConfig, ami []string, override
 				MaxAttempts:   testConfig.maxAttempts,
 				ExcludedTests: testConfig.excludedTests,
 				WIP:           testConfig.wip,
+				TestMode:      testConfig.testMode,
 			}
 			err = mapstructure.Decode(test, &row)
 			if err != nil {
