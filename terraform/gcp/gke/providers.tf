@@ -55,15 +55,15 @@ provider "google" {
 data "google_client_config" "current" {}
 
 provider "kubernetes" {
-  host                   = "https://${google_container_cluster.cwagent.endpoint}"
+  host                   = local.api_server_host
   token                  = data.google_client_config.current.access_token
-  cluster_ca_certificate = base64decode(google_container_cluster.cwagent.master_auth[0].cluster_ca_certificate)
+  cluster_ca_certificate = local.api_server_ca == null ? null : base64decode(local.api_server_ca)
 }
 
 provider "helm" {
   kubernetes = {
-    host                   = "https://${google_container_cluster.cwagent.endpoint}"
+    host                   = local.api_server_host
     token                  = data.google_client_config.current.access_token
-    cluster_ca_certificate = base64decode(google_container_cluster.cwagent.master_auth[0].cluster_ca_certificate)
+    cluster_ca_certificate = local.api_server_ca == null ? null : base64decode(local.api_server_ca)
   }
 }

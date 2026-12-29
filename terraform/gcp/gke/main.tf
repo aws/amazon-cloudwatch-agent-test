@@ -22,9 +22,9 @@ resource "google_container_cluster" "cwagent" {
   # was confirmed as exactly 1 instance on a zonal cluster and may not hold on a regional one.
   # node_locations pins actual node placement to the single zone var.gcp_zone regardless, so this
   # doesn't change node count.
-  location            = local.is_standard ? local.gcp_region : var.gcp_zone
-  node_locations      = local.is_standard ? [var.gcp_zone] : null
-  min_master_version  = var.kubernetes_version
+  location           = local.is_standard ? local.gcp_region : var.gcp_zone
+  node_locations     = local.is_standard ? [var.gcp_zone] : null
+  min_master_version = var.kubernetes_version
   network            = var.gcp_network_name
   subnetwork         = var.gcp_subnetwork_name
 
@@ -38,6 +38,15 @@ resource "google_container_cluster" "cwagent" {
   master_authorized_networks_config {
     cidr_blocks {
       cidr_block = var.runner_ip
+    }
+  }
+
+  dynamic "control_plane_endpoints_config" {
+    for_each = var.use_dns_endpoint ? [1] : []
+    content {
+      dns_endpoint_config {
+        allow_external_traffic = true
+      }
     }
   }
 
@@ -73,6 +82,11 @@ resource "aws_iam_openid_connect_provider" "gke" {
 }
 
 locals {
+  # How Terraform and kubectl reach the API server. The DNS endpoint has a publicly trusted certificate, so no
+  # cluster CA is set for it.
+  api_server_host = var.use_dns_endpoint ? "https://${google_container_cluster.cwagent.control_plane_endpoints_config[0].dns_endpoint_config[0].endpoint}" : "https://${google_container_cluster.cwagent.endpoint}"
+  api_server_ca   = var.use_dns_endpoint ? null : google_container_cluster.cwagent.master_auth[0].cluster_ca_certificate
+
   gke_oidc_issuer_host = replace(local.gke_oidc_issuer_url, "https://", "")
   namespace            = "amazon-cloudwatch"
   service_account_name = "cloudwatch-agent"
@@ -170,10 +184,10 @@ resource "local_sensitive_file" "kubeconfig" {
     kind       = "Config"
     clusters = [{
       name = google_container_cluster.cwagent.name
-      cluster = {
-        server                       = "https://${google_container_cluster.cwagent.endpoint}"
-        "certificate-authority-data" = google_container_cluster.cwagent.master_auth[0].cluster_ca_certificate
-      }
+      cluster = merge(
+        { server = local.api_server_host },
+        local.api_server_ca == null ? {} : { "certificate-authority-data" = local.api_server_ca },
+      )
     }]
     users = [{
       name = "terraform"
@@ -207,6 +221,18 @@ locals {
   #   test_dir = ./test/gcp/gke/standard OTel Container Insights checked in depth, with test workloads
   is_standard = var.test_dir == "./test/gcp/gke/standard"
 
+  # TPU suites (chart solutions.tpu). tpu: one busy TPU node and one idle TPU node. tpu_filters: a busy node
+  # in each of tpu-keep and tpu-drop, plus an idle node, with the otelFilters below.
+  is_tpu = contains(["./test/gcp/gke/tpu", "./test/gcp/gke/tpu_filters"], var.test_dir)
+
+  # Namespaces that each get one TPU workload pod. Must match the constants in test/gcp/gke/tpu and
+  # test/gcp/gke/tpu_filters.
+  tpu_workload_namespaces = lookup({
+    "./test/gcp/gke/tpu"         = ["tpu-workload"]
+    "./test/gcp/gke/tpu_filters" = ["tpu-keep", "tpu-drop"]
+  }, var.test_dir, [])
+  tpu_node_count = var.tpu_node_count != null ? var.tpu_node_count : length(local.tpu_workload_namespaces) + 1
+
   # The region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter> zone-naming
   # convention -- same derivation as the Go regionFromZone() helper in the test code. Used only to make
   # the standard suite's cluster regional (see google_container_cluster.cwagent's own comment above).
@@ -228,6 +254,20 @@ locals {
     "./test/gcp/gke/standard" = {
       "otelContainerInsights.enabled"      = "true"
       "otelContainerInsights.logs.enabled" = "true"
+    }
+    # solutions.tpu is on by default; it is set here so the suite does not depend on the default.
+    "./test/gcp/gke/tpu" = {
+      "otelContainerInsights.enabled"               = "true"
+      "otelContainerInsights.logs.enabled"          = "false"
+      "otelContainerInsights.solutions.tpu.enabled" = "true"
+    }
+    # Excludes tpu-drop (its TPU keeps the device series but loses pod attribution) and drops duty_cycle.
+    "./test/gcp/gke/tpu_filters" = {
+      "otelContainerInsights.enabled"               = "true"
+      "otelContainerInsights.logs.enabled"          = "false"
+      "otelContainerInsights.solutions.tpu.enabled" = "true"
+      "otelFilters.namespaces.exclude[0]"           = "tpu-drop"
+      "otelFilters.metricNames.exclude[0]"          = "duty_cycle"
     }
   }
 
@@ -251,7 +291,7 @@ locals {
 data "external" "clone_helm_chart" {
   program = ["bash", "-c", <<-EOT
     rm -rf ./helm-charts
-    git clone -b ${var.helm_chart_branch} https://github.com/aws-observability/helm-charts.git ./helm-charts
+    git clone -b ${var.helm_chart_branch} ${var.helm_chart_repo} ./helm-charts
     echo '{"status":"ready"}'
   EOT
   ]
@@ -261,6 +301,9 @@ resource "helm_release" "aws_observability" {
   name      = "amazon-cloudwatch-observability"
   chart     = "./helm-charts/charts/amazon-cloudwatch-observability"
   namespace = kubernetes_namespace.cwagent.metadata[0].name
+
+  disable_webhooks = var.helm_disable_hooks
+  wait             = var.helm_wait
 
   set = [for name, value in local.helm_values : { name = name, value = value }]
 
@@ -537,6 +580,106 @@ resource "null_resource" "standard_workload_ready" {
 }
 
 #####################################################################
+# TPU node pool and workloads (TPU suites only)
+#####################################################################
+# GKE taints TPU nodes with google.com/tpu=present:NoSchedule, which the chart's agent tolerates (the chart
+# default is `tolerations: [{operator: Exists}]`; the agent ran on the TPU nodes of a real cluster).
+# One node pool per TPU node: with a TPU topology set, GKE creates a single-host slice as a pool of exactly one
+# node, so a pool of N nodes is rejected ("gang mode of size 1", seen on a real cluster).
+resource "google_container_node_pool" "tpu" {
+  count          = local.is_tpu ? local.tpu_node_count : 0
+  name           = "tpu-pool-${count.index + 1}"
+  cluster        = google_container_cluster.cwagent.name
+  location       = google_container_cluster.cwagent.location
+  node_locations = [var.gcp_zone]
+  node_count     = 1
+
+  placement_policy {
+    type         = "COMPACT"
+    tpu_topology = var.tpu_topology
+  }
+
+  node_config {
+    machine_type = var.tpu_machine_type
+    disk_size_gb = 100
+    oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+}
+
+resource "kubernetes_namespace" "tpu_workload" {
+  for_each = local.is_tpu ? toset(local.tpu_workload_namespaces) : toset([])
+  metadata {
+    name = each.key
+  }
+}
+
+# One pod per namespace that keeps its TPU busy, so the chip reports a non-zero duty cycle and the device
+# plugin attributes it to the pod. With the 4-chip default each pod fills a node; the remaining TPU node
+# stays idle and must report device series with no pod attribution.
+resource "kubernetes_deployment_v1" "tpu_load" {
+  for_each = local.is_tpu ? toset(local.tpu_workload_namespaces) : toset([])
+  metadata {
+    name      = "tpu-load"
+    namespace = kubernetes_namespace.tpu_workload[each.key].metadata[0].name
+  }
+  spec {
+    replicas = 1
+    selector { match_labels = { app = "tpu-load" } }
+    template {
+      metadata { labels = { app = "tpu-load" } }
+      spec {
+        node_selector = {
+          "cloud.google.com/gke-tpu-accelerator" = var.tpu_accelerator
+          "cloud.google.com/gke-tpu-topology"    = var.tpu_topology
+        }
+        toleration {
+          key      = "google.com/tpu"
+          operator = "Exists"
+          effect   = "NoSchedule"
+        }
+        container {
+          name    = "tpu-load"
+          image   = var.tpu_load_image
+          command = ["/bin/sh", "-c"]
+          args = [<<-PY
+            pip install --quiet "jax[tpu]" -f https://storage.googleapis.com/jax-releases/libtpu_releases.html && python - <<'EOF'
+            import jax, jax.numpy as jnp
+            x = jnp.ones((8192, 8192), dtype=jnp.bfloat16)
+            while True:
+                x = (x @ x).block_until_ready()
+                x = x / jnp.max(x)
+            EOF
+          PY
+          ]
+          resources {
+            requests = { "google.com/tpu" = tostring(var.tpu_chips_per_pod) }
+            limits   = { "google.com/tpu" = tostring(var.tpu_chips_per_pod) }
+          }
+        }
+      }
+    }
+  }
+  wait_for_rollout = false
+  depends_on       = [google_container_node_pool.tpu]
+}
+
+# Waits for the TPU pods, then 240 s for metrics to reach CloudWatch, as the standard suite does. A pod that
+# is not ready does not stop the apply, so diagnostics and test results still appear.
+resource "null_resource" "tpu_workload_ready" {
+  count = local.is_tpu ? 1 : 0
+  provisioner "local-exec" {
+    command = <<-EOT
+      for ns in ${join(" ", local.tpu_workload_namespaces)}; do
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n "$ns" rollout status deployment/tpu-load --timeout=900s \
+          || echo "tpu-load in $ns not ready; continuing to diagnostics and tests"
+      done
+      sleep 240
+    EOT
+  }
+  depends_on = [null_resource.restart_pods, kubernetes_deployment_v1.tpu_load]
+}
+
+#####################################################################
 # Diagnostics: surface agent pod state and logs in the job output so
 # delivery failures are debuggable after the cluster is destroyed.
 #####################################################################
@@ -548,7 +691,7 @@ resource "null_resource" "agent_diagnostics" {
     EOT
   }
 
-  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready]
+  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready, null_resource.tpu_workload_ready]
 }
 
 #####################################################################
@@ -580,5 +723,5 @@ resource "null_resource" "integration_test" {
     }
   }
 
-  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready, null_resource.agent_diagnostics]
+  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready, null_resource.tpu_workload_ready, null_resource.agent_diagnostics]
 }
