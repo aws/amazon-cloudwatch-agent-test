@@ -82,9 +82,6 @@ var testTypeToTestConfig = map[string][]testConfig{
 		{testDir: "./test/azure/aks", terraformDir: "terraform/azure/aks", testMode: "otlp"},
 		{testDir: "./test/azure/aks/containerinsights", terraformDir: "terraform/azure/aks", testMode: "containerinsights"},
 	},
-	"gke": {
-		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
-	},
 	"ec2_gpu": {
 		{testDir: "./test/nvidia_gpu"},
 	},
@@ -421,6 +418,15 @@ var testTypeToTestConfig = map[string][]testConfig{
 			testDir: "./test/log_placeholders",
 			targets: map[string]map[string]struct{}{"metadataEnabled": {"enabled": {}}},
 		},
+	},
+	"gke": {
+		{testDir: "./test/gcp/gke", terraformDir: "terraform/gcp/gke"},
+		// Port of the EKS test/otel/standard checks (kube-state-metrics first). wip until it has two
+		// clean runs in a row.
+		{testDir: "./test/gcp/gke/standard", terraformDir: "terraform/gcp/gke", wip: true},
+		// TPU metrics (helm-charts #449). wip until a real TPU run has passed and CI has TPU quota.
+		{testDir: "./test/gcp/gke/tpu", terraformDir: "terraform/gcp/gke", wip: true},
+		{testDir: "./test/gcp/gke/tpu_filters", terraformDir: "terraform/gcp/gke", wip: true},
 	},
 	"eks_addon": {
 		{
